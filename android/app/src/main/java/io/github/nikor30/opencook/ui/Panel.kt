@@ -1,0 +1,693 @@
+package io.github.nikor30.opencook.ui
+
+import android.media.ToneGenerator
+import android.os.Handler
+import android.os.Looper
+import android.util.Log
+import android.graphics.BitmapFactory
+import androidx.compose.runtime.derivedStateOf
+import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableIntStateOf
+import androidx.compose.runtime.mutableLongStateOf
+import androidx.compose.runtime.mutableStateMapOf
+import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.setValue
+import androidx.compose.ui.graphics.ImageBitmap
+import androidx.compose.ui.graphics.asImageBitmap
+import io.github.nikor30.opencook.App
+import io.github.nikor30.opencook.HomeData
+import io.github.nikor30.opencook.RecipeStep
+import io.github.nikor30.opencook.Tile
+import io.github.nikor30.opencook.driver.Change
+import io.github.nikor30.opencook.driver.ControlError
+import io.github.nikor30.opencook.driver.CookerState
+import io.github.nikor30.opencook.driver.HOT_TEMP_C
+import io.github.nikor30.opencook.driver.Job
+import io.github.nikor30.opencook.driver.KEEP_WARM_MAX_C
+import io.github.nikor30.opencook.driver.KEEP_WARM_MIN_C
+import io.github.nikor30.opencook.driver.MAX_SPEED_WHEN_HOT
+import io.github.nikor30.opencook.driver.Notice
+import io.github.nikor30.opencook.driver.Pending
+import io.github.nikor30.opencook.driver.Phase
+import io.github.nikor30.opencook.driver.SPEED_LEVELS
+import java.util.Calendar
+import java.util.concurrent.Executors
+import kotlin.math.abs
+import kotlin.math.roundToInt
+
+// The values the dial steps through.
+val TIMES = (5..60 step 5) + (90..600 step 30) + (660..3600 step 60) + (3900..5400 step 300)
+val TEMPS = listOf(0) + (35..150 step 5)
+private val WARM = (KEEP_WARM_MIN_C..KEEP_WARM_MAX_C step 5).toList()
+private val SPEEDS = (0..SPEED_LEVELS).toList()
+private val SPEEDS_HOT = (0..MAX_SPEED_WHEN_HOT).toList()
+
+enum class Param(val id: String, val label: String) {
+    TIME("time", "Zeit"),
+    TEMP("temp", "Temperatur"),
+    SPEED("speed", "Stufe"),
+}
+
+val MODES = listOf("manual" to "Manuell", "keep_warm" to "Warmhalten", "knead" to "Kneten")
+
+// The kitchen timer: half minutes at first, then minutes, then five at a time up to two hours.
+val TIMER_STEPS = (30..300 step 30) + (360..1800 step 60) + (2100..7200 step 300)
+val PRESETS = listOf("Ei weich" to 300, "Ei wachsweich" to 420, "Ei hart" to 600, "Tee" to 180)
+
+/**
+ * Eggs steamed in the pot: water below, eggs in the basket, lid on.
+ * shortcut: the times are the usual ones for steaming medium eggs from the fridge over cold
+ * water; they have not been cooked on this cooker yet. Correct them after the first batches.
+ */
+class Egg(val name: String, val seconds: Int)
+
+val EGGS = listOf(Egg("Weich", 11 * 60), Egg("Wachsweich", 13 * 60), Egg("Hart", 15 * 60))
+const val EGG_WATER_G = 500
+const val EGG_WATER_MIN_G = 300 // never heat a pot that may be empty
+private const val EGG_TEMP_C = 120 // keeps the water boiling: steam does the cooking
+private const val EGG_SPEED = 2 // level 1: the water moves, the basket stays calm
+private const val DOOR_SHOWN_MS = 90_000
+const val REST_AFTER_MS = 120_000 // as the kitchen tablet: two minutes without anyoneL
+
+/** Something the knob can land on. */
+class Spot(val layer: String, val click: () -> Unit) {
+    var x = 0f
+    var y = 0f
+}
+
+/**
+ * What the screen shows and what a touch or the knob does with it. Lives as long as the app, so
+ * the activity can come and go.
+ */
+class Panel(private val app: App) {
+    private val main = Handler(Looper.getMainLooper())
+    private val work = Executors.newSingleThreadExecutor() // commands wait for the cooker's answer
+    private val net = Executors.newSingleThreadExecutor() // the OpenCook server
+
+    var state by mutableStateOf(CookerState())
+        private set
+    var pending by mutableStateOf<Pending?>(null)
+        private set
+    var notice by mutableStateOf<Notice?>(null)
+        private set
+    var home by mutableStateOf<HomeData?>(null)
+        private set
+    var step by mutableStateOf<RecipeStep?>(null)
+        private set
+    var now by mutableLongStateOf(System.currentTimeMillis())
+        private set
+    val flipped = mutableStateMapOf<String, Boolean>() // tiles pressed just now, until the truth arrives
+
+    // What is set up for the next run …
+    var mode by mutableStateOf("manual")
+        private set
+    private val draft = mutableStateMapOf(Param.TIME to 300, Param.TEMP to 0, Param.SPEED to 0)
+    private var draftReverse by mutableStateOf(false)
+    private var draftName: String? = null
+
+    // … and changes to the running one that are not sent yet.
+    private val edits = mutableStateMapOf<Param, Int>()
+    private var editReverse by mutableStateOf<Boolean?>(null)
+
+    var sel by mutableStateOf(Param.TIME)
+    var error by mutableStateOf("")
+        private set
+    var busy by mutableStateOf(false)
+        private set
+    var cookOpen by mutableStateOf(false)
+    var settingsOpen by mutableStateOf(false)
+
+    /** The small sheets: "timer", "scale" or "music". */
+    var tool by mutableStateOf<String?>(null)
+        private set
+
+    fun open(what: String?) {
+        tool = what
+        app.cooker.fast = what == "scale" || what == "timer" // someone is watching the weight
+    }
+
+    // ---------- values ----------
+
+    // Read through these, a jittering scale does not redraw the whole screen five times a second.
+    val phase by derivedStateOf { state.phase }
+    val reachable by derivedStateOf { state.reachable }
+    val weight by derivedStateOf { state.weightG }
+    val job: Job? by derivedStateOf { state.job.takeIf { state.active } }
+
+    /** How warm the room looks, 0–1: it follows the pot while something is heated. */
+    val heat by derivedStateOf { if (job?.tempC != null) ((state.tempC - 30) / 70f).coerceIn(0.15f, 1f) else 0f }
+    val runMode get() = job?.mode ?: mode
+    val reverse get() = editReverse ?: job?.reverse ?: draftReverse
+    val edited get() = edits.isNotEmpty()
+
+    /** The values a setting may take right now; null = fixed by the programme. */
+    fun values(p: Param): List<Int>? = when {
+        p == Param.TIME -> TIMES
+        runMode == "knead" -> null
+        p == Param.TEMP -> if (runMode == "keep_warm") WARM else TEMPS
+        runMode == "keep_warm" -> null
+        else -> if (value(Param.TEMP) > HOT_TEMP_C) SPEEDS_HOT else SPEEDS
+    }
+
+    /** An unsent edit, else the running job, else what is set up. */
+    fun value(p: Param): Int {
+        edits[p]?.let { return it }
+        val j = job ?: return draft.getValue(p)
+        return when (p) {
+            Param.TIME -> if (phase == Phase.LOCKING) j.durationS else state.remainingS ?: j.durationS
+            Param.TEMP -> j.tempC ?: 0
+            Param.SPEED -> j.speedLevel ?: 0
+        }
+    }
+
+    /** True while the time shown is the countdown, not a value being set. */
+    val countsDown get() = job != null && Param.TIME !in edits && state.remainingS != null
+
+    private fun index(p: Param, list: List<Int>) = list.indices.minBy { abs(list[it] - value(p)) }
+
+    fun fraction(p: Param): Float {
+        val list = values(p) ?: return 0f
+        return if (list.size > 1) index(p, list) / (list.size - 1f) else 0f
+    }
+
+    private fun set(p: Param, i: Int) {
+        val list = values(p) ?: return
+        val at = i.coerceIn(0, list.lastIndex)
+        if (at == index(p, list)) return
+        put(p, list[at])
+        // Hot food must not be thrown around: the speed follows the limit.
+        if (p == Param.TEMP && list[at] > HOT_TEMP_C && value(Param.SPEED) > MAX_SPEED_WHEN_HOT) put(Param.SPEED, MAX_SPEED_WHEN_HOT)
+    }
+
+    private fun put(p: Param, v: Int) {
+        if (job != null) {
+            edits[p] = v
+            main.removeCallbacks(flush)
+            main.postDelayed(flush, 700) // send once the hand has stopped
+        } else {
+            draft[p] = v
+        }
+    }
+
+    fun step(p: Param, delta: Int) {
+        val list = values(p) ?: return
+        set(p, index(p, list) + delta)
+    }
+
+    fun setFraction(p: Param, f: Float) {
+        val list = values(p) ?: return
+        set(p, (f.coerceIn(0f, 1f) * list.lastIndex).roundToInt())
+    }
+
+    fun choose(m: String) {
+        if (job != null) return
+        mode = m
+        draftName = null
+        when (m) {
+            "keep_warm" -> draft += mapOf(Param.TEMP to 70, Param.SPEED to 0, Param.TIME to 1800)
+            "knead" -> draft += mapOf(Param.TEMP to 0, Param.SPEED to 0, Param.TIME to 180)
+            else -> draft[Param.TEMP] = 0
+        }
+        sel = Param.TIME
+    }
+
+    fun toggleReverse() {
+        if (job != null) {
+            editReverse = !reverse
+            main.removeCallbacks(flush)
+            main.postDelayed(flush, 400)
+        } else {
+            draftReverse = !draftReverse
+        }
+    }
+
+    /** Take over what a recipe step asks for; starting stays a press on the screen. */
+    fun load(step: RecipeStep) {
+        val wanted = step.job ?: return
+        if (job != null) return
+        choose("manual")
+        draft += mapOf(
+            Param.TIME to wanted.durationS,
+            Param.TEMP to (wanted.tempC ?: 0),
+            Param.SPEED to (wanted.speedLevel ?: 0),
+        )
+        draftReverse = wanted.reverse
+        draftName = wanted.name
+        cookOpen = true
+    }
+
+    private fun draftJob(): Job {
+        val time = draft.getValue(Param.TIME)
+        val temp = draft.getValue(Param.TEMP)
+        val speed = draft.getValue(Param.SPEED)
+        return when (mode) {
+            "keep_warm" -> Job("keep_warm", time, temp, name = "Warmhalten")
+            "knead" -> Job("knead", time, name = "Kneten")
+            else -> Job("manual", time, temp.takeIf { it > 0 }, speed.takeIf { it > 0 }, draftReverse && speed > 0, draftName ?: "Manuell")
+        }
+    }
+
+    val startProblem: String
+        get() = when {
+            phase == Phase.OFFLINE -> "Der Kochroboter antwortet nicht"
+            mode == "manual" && draft[Param.TEMP] == 0 && draft[Param.SPEED] == 0 -> "Temperatur oder Stufe wählen"
+            else -> ""
+        }
+
+    // ---------- commands: a touch on this screen is someone at the cooker ----------
+
+    private val clearError = Runnable { error = "" }
+
+    private fun act(what: String, always: Boolean = false, done: () -> Unit = {}, block: () -> Unit) {
+        if (busy && !always) return
+        Log.i("OpenCook", "$what on the screen (knob: $ring)") // a trace of what was pressed here
+        busy = true
+        error = ""
+        work.execute {
+            val problem = try {
+                block()
+                null
+            } catch (e: ControlError) {
+                e.message
+            } catch (e: Exception) {
+                "Der Kochroboter antwortet nicht"
+            }
+            main.post {
+                busy = false
+                done()
+                if (problem != null) {
+                    error = problem
+                    main.removeCallbacks(clearError)
+                    main.postDelayed(clearError, 6000)
+                }
+                sync()
+            }
+        }
+    }
+
+    private val flush: Runnable = object : Runnable {
+        override fun run() {
+            if (job == null) return
+            if (busy) {
+                main.postDelayed(this, 300)
+                return
+            }
+            val sent = edits.toMap()
+            val turn = editReverse
+            if (sent.isEmpty() && turn == null) return
+            val change = Change(sent[Param.TIME], sent[Param.TEMP], sent[Param.SPEED], turn)
+            act("adjust", done = {
+                sent.forEach { (p, v) -> if (edits[p] == v) edits.remove(p) } // keep what was turned meanwhile
+                if (editReverse == turn) editReverse = null
+            }) { app.cooker.adjust(change) }
+        }
+    }
+
+    fun start() = act("start") { app.cooker.start(draftJob()) }
+    fun pause() = act("pause") { app.cooker.pause() }
+    fun resume() = act("resume") { app.cooker.resume() }
+    fun stop() = act("stop", always = true) { app.control.stop() } // stopping never waits behind a busy flag
+    fun tare() = act("tare") { app.cooker.tare() }
+    fun reject() = app.control.reject()
+    fun dismiss() = app.control.dismiss()
+
+    fun confirm() {
+        cookOpen = true
+        act("confirm") { app.control.confirm() }
+    }
+
+    // ---------- the kitchen timer: runs on its own, whatever the cooker does ----------
+
+    var timerSet by mutableIntStateOf(app.prefs.getInt("timer_set", 420))
+        private set
+    var timerEnd by mutableStateOf<Long?>(null)
+        private set
+    var timerName by mutableStateOf("")
+        private set
+    var alarm by mutableStateOf<String?>(null) // what has just run out; rings until someone answers
+        private set
+    val timerLeft: Int? get() = timerEnd?.let { ((it - now + 999) / 1000).toInt().coerceAtLeast(0) }
+    private var rings = 0
+
+    private val bell: Runnable = object : Runnable {
+        override fun run() {
+            if (alarm == null) return
+            app.attention(ToneGenerator.TONE_CDMA_ALERT_CALL_GUARD, 900, loud = true)
+            if (rings++ < 60) main.postDelayed(this, 2000) // two minutes, then it only stays on the screen
+        }
+    }
+    private val ringer = Runnable {
+        timerEnd = null
+        app.prefs.edit().remove("timer_end").apply()
+        alarm = timerName.ifEmpty { "Timer" }
+        rings = 0
+        bell.run()
+    }
+
+    init {
+        // A timer survives a restart of the app.
+        val end = app.prefs.getLong("timer_end", 0)
+        val left = end - System.currentTimeMillis()
+        if (end > 0) {
+            timerName = app.prefs.getString("timer_name", "")!!
+            if (left > 0) timerEnd = end
+            if (left > -600_000) main.postDelayed(ringer, maxOf(0, left)) else app.prefs.edit().remove("timer_end").apply()
+        }
+    }
+
+    fun timerStep(delta: Int) {
+        if (timerEnd != null) return
+        val at = TIMER_STEPS.indices.minBy { abs(TIMER_STEPS[it] - timerSet) }
+        timerSet = TIMER_STEPS[(at + delta).coerceIn(0, TIMER_STEPS.lastIndex)]
+        timerName = ""
+    }
+
+    fun timerFraction(f: Float) {
+        if (timerEnd != null) return
+        timerSet = TIMER_STEPS[(f.coerceIn(0f, 1f) * TIMER_STEPS.lastIndex).roundToInt()]
+        timerName = ""
+    }
+
+    fun timerPick(name: String, seconds: Int) {
+        if (timerEnd != null) return
+        timerSet = seconds
+        timerName = name
+    }
+
+    fun timerStart() {
+        val end = System.currentTimeMillis() + timerSet * 1000L
+        Log.i("OpenCook", "timer ${clock(timerSet)} on the screen (knob: $ring)")
+        timerEnd = end
+        now = System.currentTimeMillis()
+        app.prefs.edit().putLong("timer_end", end).putInt("timer_set", timerSet).putString("timer_name", timerName).apply()
+        main.removeCallbacks(ringer)
+        main.postDelayed(ringer, timerSet * 1000L)
+    }
+
+    /** Stops a running timer and silences one that rings. */
+    fun timerStop() {
+        timerEnd = null
+        alarm = null
+        main.removeCallbacks(ringer)
+        main.removeCallbacks(bell)
+        app.prefs.edit().remove("timer_end").apply()
+    }
+
+    // ---------- eggs in the pot ----------
+
+    var egg by mutableIntStateOf(1)
+
+    val eggProblem: String
+        get() = when {
+            phase == Phase.OFFLINE -> "Der Kochroboter antwortet nicht"
+            job != null -> "Der Kochroboter ist gerade beschäftigt"
+            weight < EGG_WATER_MIN_G -> "Erst das Wasser einfüllen"
+            else -> ""
+        }
+
+    fun startEggs() {
+        if (eggProblem.isNotEmpty()) return
+        val wanted = EGGS[egg]
+        open(null)
+        cookOpen = true
+        act("start eggs") { app.cooker.start(Job("manual", wanted.seconds, EGG_TEMP_C, EGG_SPEED, name = "Eier ${wanted.name.lowercase()}")) }
+    }
+
+    // ---------- music and the door, through the OpenCook server ----------
+
+    var music by mutableStateOf<String?>(null) // the speaker the music sheet is about
+        private set
+    val player: Tile? get() = home?.tiles?.firstOrNull { it.id == music }
+    var volumeSet by mutableStateOf<Float?>(null) // turned here, not yet confirmed by the speaker
+        private set
+    val volume: Float? get() = volumeSet ?: player?.volume
+
+    fun openMusic(id: String) {
+        music = id
+        volumeSet = null
+        open("music")
+    }
+
+    fun media(action: String) {
+        val id = music ?: return
+        if (action == "play_pause") flipped[id] = !(flipped[id] ?: (player?.active == true))
+        net.execute {
+            runCatching { app.hub.media(id, action, null) }
+            main.postDelayed(::refresh, 600)
+        }
+    }
+
+    private val sendVolume = Runnable {
+        val id = music
+        val level = volumeSet
+        if (id != null && level != null) {
+            net.execute {
+                runCatching { app.hub.media(id, "volume", level) }
+                main.postDelayed({
+                    if (volumeSet == level) volumeSet = null
+                    refresh()
+                }, 600)
+            }
+        }
+    }
+
+    fun volumeTo(level: Float) {
+        if (player?.volume == null) return
+        volumeSet = level.coerceIn(0f, 1f)
+        main.removeCallbacks(sendVolume)
+        main.postDelayed(sendVolume, 250) // send once the hand has stopped
+    }
+
+    fun volumeStep(delta: Int) {
+        volumeTo((volume ?: return) + delta * 0.04f)
+    }
+
+    var doorOpen by mutableStateOf(false)
+        private set
+    var doorImage by mutableStateOf<ImageBitmap?>(null)
+        private set
+    private var doorSince = 0L
+    private var lastRung: String? = null
+    private val watchDoor: Runnable = object : Runnable {
+        override fun run() {
+            if (!doorOpen) return
+            net.execute {
+                val picture = runCatching { app.hub.doorImage().let { BitmapFactory.decodeByteArray(it, 0, it.size).asImageBitmap() } }.getOrNull()
+                main.post { if (picture != null) doorImage = picture }
+            }
+            main.postDelayed(this, 2000)
+        }
+    }
+
+    fun showDoor() {
+        doorSince = System.currentTimeMillis()
+        if (doorOpen) return
+        doorOpen = true
+        watchDoor.run()
+    }
+
+    fun closeDoor() {
+        doorOpen = false
+        main.removeCallbacks(watchDoor)
+    }
+
+    // ---------- following the cooker, the requests and the server ----------
+
+    fun sync() {
+        val before = state
+        val asked = pending
+        val shown = notice
+        state = app.cooker.state
+        pending = app.control.pending
+        notice = app.control.notice
+        if (job == null) {
+            edits.clear()
+            editReverse = null
+        }
+        if (state.active && !before.active) sel = Param.TIME // a run begins: show its countdown
+        if (ring && spots[focus]?.layer != layer) focus = FIRST[layer] ?: focus // what the knob stood on is gone
+        val request = pending
+        if (request != null && request.expiresAt != asked?.expiresAt) {
+            app.attention()
+            focus = "no" // a stray knob press must never start anything
+        }
+        if (notice != null && notice?.id != shown?.id) app.attention(ToneGenerator.TONE_PROP_ACK)
+        if (state.phase == Phase.DONE && before.phase != Phase.DONE) app.attention(ToneGenerator.TONE_PROP_PROMPT)
+    }
+
+    // ---------- resting while nobody is in the kitchen ----------
+
+    /** The screen is dark. It only ever rests when a sensor says nobody is there and nothing is going on. */
+    var asleep by mutableStateOf(false)
+        private set
+    private var lastSeen = System.currentTimeMillis()
+
+    /** Someone is here. True when this only woke the screen: that touch or notch does nothing else. */
+    fun stir(): Boolean {
+        lastSeen = System.currentTimeMillis()
+        return asleep.also { asleep = false }
+    }
+
+    private fun rest() {
+        val busy = (state.phase != Phase.IDLE && state.phase != Phase.OFFLINE) || timerEnd != null || alarm != null || doorOpen || pending != null || notice != null
+        if (busy || home?.present != false) lastSeen = now
+        asleep = now - lastSeen > REST_AFTER_MS
+    }
+
+    // ---------- the light of the day ----------
+
+    var hourOverride: Float? = null // for looking at the themes: am start … --ef hour 13.5
+        set(value) {
+            field = value
+            daylight()
+        }
+
+    private fun daylight() {
+        val time = Calendar.getInstance()
+        val (rise, set) = sun(time.get(Calendar.DAY_OF_YEAR), time.timeZone.getOffset(time.timeInMillis) / 3_600_000f)
+        C.theme = themeAt(hourOverride ?: (time.get(Calendar.HOUR_OF_DAY) + time.get(Calendar.MINUTE) / 60f), rise, set)
+    }
+
+    private var ticks = 0
+    private var refreshing = false
+    private val tick: Runnable = object : Runnable {
+        override fun run() {
+            now = System.currentTimeMillis()
+            sync()
+            rest()
+            if (ticks % 60 == 0) daylight()
+            if (ticks++ % 2 == 0) refresh() // a ring at the door should not wait long
+            if (doorOpen && now - doorSince > DOOR_SHOWN_MS) closeDoor()
+            main.postDelayed(this, 1000)
+        }
+    }
+
+    /** The clock and the tiles only run while someone can see them. */
+    fun visible(on: Boolean) {
+        main.removeCallbacks(tick)
+        if (on) {
+            ticks = 0
+            tick.run()
+        }
+    }
+
+    val serverSet get() = app.hub.configured
+
+    fun refresh() {
+        if (!app.hub.configured) {
+            home = null
+            step = null
+            return
+        }
+        if (refreshing) return
+        refreshing = true
+        net.execute {
+            val tiles = runCatching { app.hub.home() }
+            val current = runCatching { app.hub.step() }
+            main.post {
+                refreshing = false
+                tiles.onSuccess {
+                    home = it
+                    flipped.clear()
+                    val door = it.door
+                    if (door != null && door.ringing && door.rung != lastRung) {
+                        lastRung = door.rung
+                        showDoor()
+                        app.attention(ToneGenerator.TONE_CDMA_ALERT_NETWORK_LITE, 600, loud = true)
+                    }
+                }
+                tiles.onFailure { home = home?.let { old -> HomeData(old.weather, old.tiles, old.door) } } // nobody can tell who is there
+                current.onSuccess { step = it }
+            }
+        }
+    }
+
+    fun press(id: String, active: Boolean, toggles: Boolean) {
+        if (toggles) flipped[id] = !active // answer the finger now, the real state follows
+        net.execute {
+            runCatching { app.hub.press(id) }
+            main.postDelayed(::refresh, 700)
+        }
+    }
+
+    fun nextStep() {
+        net.execute {
+            runCatching { app.hub.next() }
+            main.post(::refresh)
+        }
+    }
+
+    // ---------- the rotary knob ----------
+
+    var ring by mutableStateOf(false) // the knob is in use: show where it stands
+        private set
+    var focus by mutableStateOf("cook")
+        private set
+    val adjusting get() = ring && turner(focus) != null // the knob is turning a value
+    val spots = HashMap<String, Spot>()
+
+    val layer
+        get() = when {
+            pending != null -> "confirm"
+            alarm != null -> "alarm"
+            doorOpen -> "door"
+            settingsOpen -> "settings"
+            tool != null -> tool!!
+            cookOpen -> "cook"
+            else -> "home"
+        }
+
+    private fun param(id: String) = Param.entries.firstOrNull { it.id == id }
+
+    /** What turning the knob does while it stands on [id]; null where turning moves on instead. */
+    private fun turner(id: String): ((Int) -> Unit)? = when (id) {
+        "timer-dial" -> ::timerStep
+        "music-volume" -> { delta -> volumeStep(delta) }
+        else -> param(id)?.let { p -> { delta -> step(p, delta) } }
+    }
+
+    /**
+     * [turn]: +1 one notch right, -1 left, 0 pressed.
+     *
+     * Where a value is set (cooking, timer, volume) the knob is the dial: turning changes the value
+     * right away and a press moves on to the next one, then to the buttons. Everywhere else
+     * turning moves the ring and a press activates what it stands on.
+     */
+    fun knob(turn: Int) {
+        val top = layer
+        // Reading order: row by row, left to right. When cooking, the values and the buttons come first.
+        val order = spots.filterValues { it.layer == top }.entries
+            .sortedWith(compareBy({ if (turner(it.key) != null) 0 else if (it.key in ACTIONS) 1 else 2 }, { (it.value.y / 24).roundToInt() }, { it.value.x }))
+            .map { it.key }
+        if (order.isEmpty()) return
+        if (focus !in order) focus = FIRST[top]?.takeIf { it in order } ?: order.first()
+        val at = order.indexOf(focus)
+        val value = turner(focus)
+        when {
+            value != null && turn != 0 -> value(turn)
+            value != null -> focus = order[(at + 1) % order.size]
+            // The first notch only shows where the knob stands, so a stray press starts nothing.
+            // An alarm it may silence and the door's picture it may close.
+            !ring && top != "alarm" && top != "door" -> {}
+            turn == 0 -> spots[focus]?.click?.invoke()
+            top in WRAP -> focus = order[Math.floorMod(at + turn, order.size)]
+            else -> focus = order[(at + turn).coerceIn(0, order.lastIndex)]
+        }
+        ring = true
+        param(focus)?.let { sel = it }
+    }
+
+    /** A finger takes over: the ring goes away. */
+    fun touched() {
+        ring = false
+    }
+
+    private companion object {
+        val ACTIONS = setOf("start", "pause", "resume", "stop", "ok", "timer-go", "eggs-go")
+        val WRAP = setOf("cook", "timer", "music")
+        val FIRST = mapOf(
+            "confirm" to "no", "alarm" to "alarm-ok", "door" to "door-close", "settings" to "close-settings",
+            "cook" to "time", "timer" to "timer-dial", "scale" to "scale-zero", "music" to "music-volume", "home" to "cook",
+        )
+    }
+}

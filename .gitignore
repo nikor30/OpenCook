@@ -45,3 +45,7 @@ device/backup/
 device/apks/
 device/tools/
 .run-data/
+
+# --- Android ---
+.gradle/
+local.properties

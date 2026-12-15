@@ -1,0 +1,240 @@
+package io.github.nikor30.opencook.ui
+
+import androidx.compose.foundation.Image
+import androidx.compose.foundation.background
+import androidx.compose.foundation.border
+import androidx.compose.foundation.layout.Arrangement
+import androidx.compose.foundation.layout.Box
+import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.ColumnScope
+import androidx.compose.foundation.layout.Row
+import androidx.compose.foundation.layout.Spacer
+import androidx.compose.foundation.layout.aspectRatio
+import androidx.compose.foundation.layout.fillMaxHeight
+import androidx.compose.foundation.layout.fillMaxWidth
+import androidx.compose.foundation.layout.height
+import androidx.compose.foundation.layout.padding
+import androidx.compose.foundation.layout.size
+import androidx.compose.foundation.layout.sizeIn
+import androidx.compose.foundation.shape.CircleShape
+import androidx.compose.foundation.shape.RoundedCornerShape
+import androidx.compose.runtime.Composable
+import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.remember
+import androidx.compose.runtime.setValue
+import androidx.compose.ui.Alignment
+import androidx.compose.ui.Modifier
+import androidx.compose.ui.draw.clip
+import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.layout.ContentScale
+import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.text.style.TextAlign
+import androidx.compose.ui.unit.dp
+import kotlin.math.abs
+import kotlin.math.roundToInt
+
+// The small sheets around cooking: the kitchen timer, eggs in the pot, the scale, music, the door.
+
+// ---------------------------------------------------------------- timer and eggs
+
+@Composable
+fun ColumnScope.TimerSheet(panel: Panel, grab: Modifier) {
+    var eggs by remember { mutableStateOf(false) }
+    Header(if (eggs) "Eier kochen" else "Timer", "close-tool", grab) { panel.open(null) }
+    Segments(listOf("Kurzzeitwecker", "Eier im Topf kochen"), if (eggs) 1 else 0, listOf("tab-timer", "tab-eggs")) { eggs = it == 1 }
+    if (eggs) Eggs(panel) else Timer(panel)
+}
+
+@Composable
+private fun ColumnScope.Timer(panel: Panel) {
+    val left = panel.timerLeft
+    val running = left != null
+    val set = panel.timerSet
+    val at = TIMER_STEPS.indices.minBy { abs(TIMER_STEPS[it] - set) } / (TIMER_STEPS.size - 1f)
+    val lifted = panel.ring && panel.focus == "timer-dial"
+    Box(Modifier.weight(1f).fillMaxWidth().then(spot("timer-dial", !running)), Alignment.Center) {
+        Dial(
+            Reading(
+                label = panel.timerName.ifEmpty { if (running) "Noch" else "Zeit" },
+                value = clock(left ?: set),
+                sub = if (running) "von ${clock(set)}" else "",
+                color = C.accent,
+                fraction = if (left != null) left / set.toFloat() else at,
+                at = at,
+                turnable = !running,
+                thumb = !running,
+                lifted = lifted,
+            ),
+            Modifier.sizeIn(maxWidth = 520.dp, maxHeight = 520.dp),
+            panel::timerFraction,
+        )
+    }
+    How(panel, "stellt die Zeit", !running)
+    Row(Modifier.fillMaxWidth().height(84.dp), Arrangement.spacedBy(12.dp)) {
+        PRESETS.forEach { (name, seconds) ->
+            val on = set == seconds && panel.timerName == name
+            Choice("preset:$name", name, "${seconds / 60} min", on, !running || on, Modifier.weight(1f).fillMaxHeight()) { panel.timerPick(name, seconds) }
+        }
+    }
+    val wide = Modifier.padding(top = 20.dp, bottom = 28.dp).fillMaxWidth().height(88.dp)
+    if (running) {
+        Action("timer-go", "Stopp", C.danger, Color.White, wide, onClick = panel::timerStop)
+    } else {
+        Action("timer-go", "Start", C.ok, C.ink, wide, onClick = panel::timerStart)
+    }
+}
+
+/** One of a few options, with a second line that says what it means. */
+@Composable
+private fun Choice(id: String, name: String, detail: String, on: Boolean, enabled: Boolean, modifier: Modifier, onClick: () -> Unit) {
+    val shape = RoundedCornerShape(24.dp)
+    Target(id, onClick, modifier.then(if (on) Modifier.border(2.dp, C.accent, shape) else Modifier), enabled, if (on) C.high else C.raised, shape) {
+        Column(horizontalAlignment = Alignment.CenterHorizontally) {
+            Label(name, 18, weight = FontWeight.Medium)
+            Label(detail, 14, color = C.dim)
+        }
+    }
+}
+
+@Composable
+private fun ColumnScope.Eggs(panel: Panel) {
+    Row(Modifier.padding(top = 20.dp).fillMaxWidth().height(84.dp), Arrangement.spacedBy(12.dp)) {
+        EGGS.forEachIndexed { i, egg ->
+            Choice("egg:$i", egg.name, "${egg.seconds / 60} min", panel.egg == i, true, Modifier.weight(1f).fillMaxHeight()) { panel.egg = i }
+        }
+    }
+    val water = panel.weight
+    val enough = water >= EGG_WATER_MIN_G
+    Todo(1, "Wasser einfüllen", "Leeren Topf einsetzen und die Waage auf 0 stellen. Dann $EGG_WATER_G g Wasser einfüllen.", enough) {
+        Bar(water / EGG_WATER_G.toFloat(), if (enough) C.ok else C.accent, Modifier.padding(top = 12.dp))
+        Row(Modifier.padding(top = 12.dp).fillMaxWidth(), Arrangement.spacedBy(12.dp), Alignment.CenterVertically) {
+            Label("${number(water)} von $EGG_WATER_G g", 24, Modifier.weight(1f), weight = FontWeight.Medium)
+            Target("eggs-zero", panel::tare, Modifier.height(52.dp), panel.reachable && !panel.busy, shape = CircleShape) {
+                Label("Waage auf 0", 16, Modifier.padding(horizontal = 20.dp), weight = FontWeight.Medium)
+            }
+        }
+    }
+    Todo(2, "Eier in den Garkorb legen", "Den Garkorb in den Topf hängen und den Deckel schließen.", false) {}
+    Todo(3, "Starten", "Der Topf kocht das Wasser und meldet sich, wenn die Eier fertig sind. Danach kalt abschrecken.", false) {}
+    Spacer(Modifier.weight(1f))
+    val problem = panel.eggProblem
+    Label(problem, 16, Modifier.fillMaxWidth().padding(bottom = 12.dp), C.dim, align = TextAlign.Center)
+    val egg = EGGS[panel.egg]
+    Action(
+        "eggs-go", "Eier kochen  ·  ${egg.seconds / 60} min", C.ok, C.ink,
+        Modifier.padding(bottom = 28.dp).fillMaxWidth().height(88.dp), problem.isEmpty() && !panel.busy, panel::startEggs,
+    )
+}
+
+/** One thing to do by hand, with its number; the number turns into a tick once it is done. */
+@Composable
+private fun Todo(number: Int, title: String, text: String, done: Boolean, more: @Composable ColumnScope.() -> Unit) {
+    Row(Modifier.padding(top = 12.dp).fillMaxWidth().glass(C.low, RoundedCornerShape(28.dp)).padding(20.dp), Arrangement.spacedBy(16.dp)) {
+        Box(Modifier.size(40.dp).background(if (done) C.ok else C.raised, CircleShape), Alignment.Center) {
+            if (done) Icon("check", color = C.ink) else Label(number.toString(), 20, weight = FontWeight.SemiBold)
+        }
+        Column(Modifier.weight(1f)) {
+            Label(title, 24, weight = FontWeight.Medium)
+            Label(text, 16, color = C.dim, lines = 3)
+            more()
+        }
+    }
+}
+
+/** The timer has run out: it rings until someone answers, by touch or with the knob. */
+@Composable
+fun AlarmSheet(panel: Panel) {
+    var last by remember { mutableStateOf("") } // stays readable while the sheet leaves
+    panel.alarm?.let { last = it }
+    Label("Die Zeit ist um", 20, Modifier.padding(top = 32.dp), C.dim)
+    Label(last, 56, Modifier.padding(top = 8.dp), weight = FontWeight.Medium)
+    Action("alarm-ok", "OK", C.accent, C.ink, Modifier.padding(top = 24.dp, bottom = 28.dp).fillMaxWidth().height(92.dp), onClick = panel::timerStop)
+}
+
+// ---------------------------------------------------------------- scale
+
+@Composable
+fun ColumnScope.ScaleSheet(panel: Panel, grab: Modifier) {
+    Header("Waage", "close-tool", grab) { panel.open(null) }
+    Box(Modifier.weight(1f).fillMaxWidth(), Alignment.Center) {
+        // The digits show what was measured, as on any scale; the arc is the needle and moves between readings.
+        val grams = panel.weight
+        Dial(
+            Reading(
+                label = if (panel.reachable) "im Topf" else "Nicht verbunden",
+                value = number(grams),
+                sub = "Gramm",
+                color = C.accent,
+                fraction = (grams / 2000f).coerceIn(0f, 1f), // the arc is full at two kilos
+                at = 0f,
+                turnable = false,
+                thumb = false,
+            ),
+            Modifier.sizeIn(maxWidth = 560.dp, maxHeight = 560.dp),
+        ) {}
+    }
+    Label("Zutaten einfüllen – die Waage zählt mit", 16, Modifier.fillMaxWidth().padding(bottom = 20.dp), C.faint, align = TextAlign.Center)
+    Action(
+        "scale-zero", "Auf 0 stellen", C.accent, C.ink,
+        Modifier.padding(bottom = 28.dp).fillMaxWidth().height(88.dp), panel.reachable && !panel.busy, panel::tare,
+    )
+}
+
+// ---------------------------------------------------------------- music
+
+@Composable
+fun ColumnScope.MusicSheet(panel: Panel, grab: Modifier) {
+    val player = panel.player
+    Header(player?.name ?: "Musik", "close-tool", grab) { panel.open(null) }
+    val playing = player != null && (panel.flipped[player.id] ?: player.active)
+    Column(Modifier.weight(1f).fillMaxWidth(), Arrangement.Center, Alignment.CenterHorizontally) {
+        Icon("speaker", color = if (playing) C.accent else C.dim, size = 72.dp)
+        Label(player?.detail ?: if (player?.available == false) "Nicht erreichbar" else "Nichts läuft", 40, Modifier.padding(top = 24.dp), lines = 3, align = TextAlign.Center, weight = FontWeight.Medium)
+        Label(if (playing) "läuft" else "Pause", 20, Modifier.padding(top = 8.dp), C.dim)
+    }
+    val can = player?.available == true
+    Row(Modifier.fillMaxWidth().height(112.dp), Arrangement.spacedBy(12.dp), Alignment.CenterVertically) {
+        Target("music-prev", { panel.media("previous") }, Modifier.weight(1f).height(88.dp), can, shape = CircleShape) { Icon("prev", size = 32.dp) }
+        Target("music-play", { panel.media("play_pause") }, Modifier.weight(1.4f).fillMaxHeight(), can, C.accent, CircleShape) {
+            Icon(if (playing) "pause" else "play", color = C.ink, size = 40.dp)
+        }
+        Target("music-next", { panel.media("next") }, Modifier.weight(1f).height(88.dp), can, shape = CircleShape) { Icon("next", size = 32.dp) }
+    }
+    val volume = panel.volume
+    val on = panel.ring && panel.focus == "music-volume"
+    Row(
+        Modifier.padding(top = 20.dp).fillMaxWidth().height(88.dp).then(spot("music-volume", volume != null))
+            .glass(if (on) C.high else C.low, CircleShape).padding(horizontal = 12.dp),
+        Arrangement.spacedBy(12.dp), Alignment.CenterVertically,
+    ) {
+        Target("music-quieter", { panel.volumeStep(-1) }, Modifier.size(64.dp), volume != null, shape = CircleShape) { Icon("minus") }
+        Column(Modifier.weight(1f)) {
+            Label(if (volume != null) "Lautstärke  ${(volume * 100).roundToInt()} %" else "Lautstärke hier nicht einstellbar", 16, color = C.dim)
+            Bar(volume ?: 0f, C.accent, Modifier.padding(top = 8.dp))
+        }
+        Target("music-louder", { panel.volumeStep(1) }, Modifier.size(64.dp), volume != null, shape = CircleShape) { Icon("plus") }
+    }
+    Label(
+        if (panel.adjusting) "Knopf drehen stellt die Lautstärke  ·  drücken geht weiter" else "",
+        16, Modifier.fillMaxWidth().padding(top = 12.dp, bottom = 28.dp), C.faint, align = TextAlign.Center,
+    )
+}
+
+// ---------------------------------------------------------------- door
+
+/** The camera at the door. It comes up by itself when the bell rings. */
+@Composable
+fun DoorSheet(panel: Panel) {
+    val door = panel.home?.door
+    Label(door?.name ?: "Tür", 20, Modifier.padding(top = 32.dp), C.dim)
+    Label(if (door?.ringing == true) "Es hat geklingelt" else "Blick vor die Tür", 40, Modifier.padding(top = 8.dp), weight = FontWeight.Medium)
+    val frame = Modifier.padding(top = 20.dp).fillMaxWidth().aspectRatio(16f / 9f).clip(RoundedCornerShape(24.dp))
+    val picture = panel.doorImage
+    if (picture != null) {
+        Image(picture, "Bild der Kamera", frame, contentScale = ContentScale.Crop)
+    } else {
+        Box(frame.background(C.raised), Alignment.Center) { Label("Das Bild wird geholt …", 20, color = C.dim) }
+    }
+    Action("door-close", "Schließen", C.raised, C.text, Modifier.padding(top = 24.dp, bottom = 28.dp).fillMaxWidth().height(88.dp), onClick = panel::closeDoor)
+}
