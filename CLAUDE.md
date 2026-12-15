@@ -12,7 +12,7 @@ Fahrplan & Phasen: **KICKSTART.md**. Protokollwissen: **docs/protocol/xiaomi-c3o
 - Offene Kernfragen GELÖST über die ttyS2-Protokollanalyse (docs/protocol/c3os-serial-ttyS2.md):
   Q1 = lokaler Start ist START_COOK_SET 0x80 + CookProfile-Blob (nicht der miIO-recipe-command);
   Q3 Rückwärtslauf = Phase speed type 2; Q7 Live-Gewicht = STATUS_DATA 0x21 Bytes 14–15 (g).
-  Q4 gelöst (2026-12-15 live): Speed-Byte = Geräte-Stufe ×10 (max 100). Rückwärts + Heizen (40 °C gehalten) live belegt. Offen: RUN_COOK_*-Payloads, Turbo, hohe Temp/Stufen.
+  Q4 gelöst (2026-12-15 live): Speed-Byte = Geräte-Stufe ×10 (max 100). Live belegt: Rückwärts, Heizen 40 °C, Pause/Fortsetzen, Live-Stufe/-Dauer, Stufe 10 (~10 000 U/min), Turbo, Topf-/Deckelsperre. Offen: 100/120 °C, Mehrphasen, Warmhalten.
 
 ## Harte Regeln
 - Niemals Tokens, `ssecurity`, Cloud-Credentials, Pcaps, APKs, JS-Bundles, Firmware oder Xiaomi/Cookidoo-Inhalte
@@ -135,3 +135,6 @@ python tools/prop_logger.py            # Properties live mitloggen (ENV: OC_DEVI
   force-stoppen). TTY **numerisch** roh setzen (toybox-stty-Bug, siehe Protokoll-Doku). Waage (253 g) + Tara laufen;
   Motor Stufe 2,0 → 113 U/min. MCU schweigt ~10 s nach START (Deckelverriegelung); Fehler 1 = Deckel nicht richtig.
   Byte 7 ist kein Deckelsensor. Details: docs/protocol/c3os-serial-ttyS2.md „Live-Tests 2026-12-15“.
+- 2026-12-15: Live-Session 2: Turbo ist ein eigener Modus (STRONG → auf status 10 warten → START roh 120/2 s →
+  STOP_STRONG), `RUN_COOK_DURATION` = neue Restdauer ab jetzt, Bytes 7/8 sind keine Deckel-/Topfsensoren (Topf nur
+  übers Gewicht erkennbar). Test-Helfer für überwachte Live-Läufe lag nur im Scratchpad (Abbruch bei Fehlercode/Heizen).

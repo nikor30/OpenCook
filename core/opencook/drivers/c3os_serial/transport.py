@@ -11,6 +11,7 @@ Sicherheit (Hartregel): heiz-/messerauslösende Aktionen brauchen eine Präsenzb
 from __future__ import annotations
 
 import socket
+import time
 from typing import Any
 
 from opencook.drivers.c3os_serial.protocol import (
@@ -18,6 +19,7 @@ from opencook.drivers.c3os_serial.protocol import (
     DeviceStatus,
     MethodCode,
     build_manual_profile,
+    build_turbo_profile,
     decode_frame,
     encode_frame,
     parse_status,
@@ -29,6 +31,7 @@ from opencook.drivers.c3os_serial.protocol import (
 from opencook.recipes.c3os import HOT_TEMP_C
 
 _HEADER_LEN = 5  # start + index + method + length(2)
+STATUS_STRONG = 10
 
 
 class TransportError(Exception):
@@ -186,13 +189,35 @@ class SerialTransport:
         self._require(confirmed, "Fortsetzen")
         self._expect_success(MethodCode.PROCEED_COOK_SET, proceed_payload(**self._run))
 
-    def turbo(self, *, confirmed: bool = False) -> None:
-        """Turbo (RUN_COOK_STRONG_SET). Nie bei heißem Topf oder heißem Sollwert."""
-        self._require(confirmed, "Turbo")
-        hot = (self._run["temp_c"] or 0) > HOT_TEMP_C or self.poll_status().temp_c > HOT_TEMP_C
-        if hot:
+    def turbo(
+        self, duration_s: int = 2, *, confirmed: bool = False, strong_timeout_s: float = 15.0
+    ) -> None:
+        """Turbo-Stoß wie App-Modus 7: STRONG aktivieren, dann Profil mit roh 120 starten.
+
+        Nie bei heißem Topf oder heißem Sollwert. Danach `stop_turbo()` (beendet den Turbo-Modus).
+        """
+        if not confirmed:
+            raise PresenceRequired("Turbo braucht eine Präsenzbestätigung (Hartregel)")
+        profile = build_turbo_profile(duration_s)
+        hot_target = (self._run.get("temp_c") or 0) > HOT_TEMP_C
+        if hot_target or self.poll_status().temp_c > HOT_TEMP_C:
             raise ClampError(f"Turbo über {HOT_TEMP_C} °C nicht erlaubt")
         self._expect_success(MethodCode.RUN_COOK_STRONG_SET)
+        # Live belegt: ein START während der Deckelverriegelung (check_cover) wird verworfen.
+        deadline = time.monotonic() + strong_timeout_s
+        while self._poll_quietly() != STATUS_STRONG:
+            if time.monotonic() > deadline:
+                self.stop_turbo()
+                raise ProtocolError("Turbo-Modus (strong) nicht erreicht – Deckel?")
+            time.sleep(0.25)
+        self._expect_success(MethodCode.START_COOK_SET, profile)
+
+    def _poll_quietly(self) -> int | None:
+        """Status-Code oder None, wenn der MCU gerade schweigt (Verriegelung/Turbo)."""
+        try:
+            return self.poll_status().status
+        except TransportError:
+            return None
 
     def stop_turbo(self) -> None:
         self._expect_success(MethodCode.STOP_COOK_STRONG_SET)

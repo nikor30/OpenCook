@@ -350,3 +350,19 @@ def proceed_payload(
         + bytes((temp_c or 0,))
         + _speed_bytes(speed_level or 0, reverse)
     )
+
+
+TURBO_RAW_SPEED = 120  # App-Modus 7 „Turbo“: roh 120, fest 2 s, ohne Heizen
+MAX_TURBO_S = 2
+
+
+def build_turbo_profile(duration_s: int = MAX_TURBO_S) -> bytes:
+    """Kurzer Turbo-Stoß ohne Heizen (nur nach RUN_COOK_STRONG_SET senden)."""
+    if not 1 <= duration_s <= MAX_TURBO_S:
+        raise ClampError(f"Turbo nur 1–{MAX_TURBO_S} s")
+    profile = CookProfile.default()
+    profile.clear_phase_durations()
+    profile.set_phase_duration(0, duration_s)
+    profile.set_total_duration(duration_s)
+    profile.set_phase_speed(0, TURBO_RAW_SPEED)
+    return profile.to_bytes()

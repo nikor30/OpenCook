@@ -99,7 +99,11 @@ def test_reader_unreachable_when_no_server() -> None:
 
 
 # -- Laufzeit-Befehle (Pause/Fortsetzen, Live-Änderung, Turbo) --------------------------------
-from opencook.drivers.c3os_serial.protocol import MethodCode  # noqa: E402
+from opencook.drivers.c3os_serial.protocol import (  # noqa: E402
+    CookProfile,
+    MethodCode,
+    build_turbo_profile,
+)
 from opencook.drivers.c3os_serial.transport import ProtocolError  # noqa: E402
 
 
@@ -142,16 +146,30 @@ def test_run_changes_are_clamped_against_the_running_values(sim: C3osSimulator) 
     assert MethodCode.RUN_COOK_STRONG_SET not in [m for m, _ in sim.commands]
 
 
-def test_turbo_refused_when_pot_is_hot(sim: C3osSimulator) -> None:
+def test_turbo_is_strong_then_a_120_burst_and_refused_when_hot(sim: C3osSimulator) -> None:
     with SerialTransport(port=sim.port) as t:
-        t.start_manual(duration_s=10, speed_level=4, confirmed=True)
         sim.set_raw_temp(90)  # Topf noch heiß von vorher
         with pytest.raises(ClampError):
             t.turbo(confirmed=True)
+        assert sim.commands == []
         sim.set_raw_temp(30)
         t.turbo(confirmed=True)
-        assert t.poll_status().status == 10
         t.stop_turbo()
+    methods = [m for m, _ in sim.commands]
+    assert methods == [
+        MethodCode.RUN_COOK_STRONG_SET,
+        MethodCode.START_COOK_SET,
+        MethodCode.STOP_COOK_STRONG_SET,
+    ]
+    burst = CookProfile.from_bytes(sim.commands[1][1])
+    assert burst.get_phase_speed(0) == 120
+    assert burst.get_phase_duration(0) == 2
+    assert burst.get_phase_temp(0) == 0
+
+
+def test_turbo_burst_is_at_most_two_seconds() -> None:
+    with pytest.raises(ClampError):
+        build_turbo_profile(5)
 
 
 def test_run_actions_need_presence_and_an_own_run(sim: C3osSimulator) -> None:
@@ -165,3 +183,22 @@ def test_run_actions_need_presence_and_an_own_run(sim: C3osSimulator) -> None:
         t.stop()
         with pytest.raises(ProtocolError):
             t.set_run_temp(50, confirmed=True)  # nach Stopp vergessen
+
+
+def test_turbo_gives_up_and_disarms_if_strong_is_never_reached(sim: C3osSimulator) -> None:
+    sim.set_status_code(9)  # check_cover: Deckel verriegelt nicht
+    with SerialTransport(port=sim.port) as t:
+        sim_strong = sim._reply  # STRONG soll im Simulator hier nichts bewirken
+
+        def no_strong(index: int, method: int, data: bytes) -> bytes:
+            if method == MethodCode.RUN_COOK_STRONG_SET:
+                sim.commands.append((method, data))
+                return sim._ack(index)
+            return sim_strong(index, method, data)
+
+        sim._reply = no_strong  # type: ignore[method-assign]
+        with pytest.raises(ProtocolError):
+            t.turbo(confirmed=True, strong_timeout_s=0.5)
+    methods = [m for m, _ in sim.commands]
+    assert MethodCode.START_COOK_SET not in methods
+    assert methods[-1] == MethodCode.STOP_COOK_STRONG_SET

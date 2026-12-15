@@ -86,8 +86,8 @@ Dauer-Kodierung: App schaltet erst ab 5 h auf das Stundenflag, `protocol.py` sch
 | 3 | IH gear | Heizstufe |
 | 4 | raw temp °C | Topfboden; App rundet auf 5er |
 | 6 | motor status | |
-| 7 | top open | 1 = offen |
-| 8 | pot present | 1 = Topf da |
+| 7 | (top open?) | live: blieb 1 bei offenem und geschlossenem Deckel – kein Deckelsensor |
+| 8 | (pot present?) | live: blieb 1 ohne Topf – kein Topfsensor |
 | 9 | screen angle | Display-Kippwinkel |
 | 10 | power mode | |
 | 11 | error code | 0..29 (s. `DeviceStatus.ERROR_*`), 254 = Port-Fehler |
@@ -152,9 +152,22 @@ Präsenzbestätigung vor Heiz-/Messerschritten. Der MCU meldet Fehler (Byte 11) 
   7 IGBT-Temp, 8 IGBT, 10 Topfboden-Sensor, 12 IH, 13/14 Deckelverriegelung links/rechts, 15 Flash,
   16–27 Motorregler (Strom/Spannung/Hall/Block/Temp/NTC/IGBT), 28 Schrittmotor, 29 Waage.
 
+### Live-Session 2 (2026-12-15, Nutzer am Gerät, ~0,5 l Wasser)
+- **Pause/Fortsetzen:** `PAUSE` → `status=3`, Motor aus in ~1,5 s, `duration` friert ein. `PROCEED` (Payload s. o.)
+  → kurze Verriegelung (~3 s keine Antwort), dann `cooking`, `duration` läuft weiter.
+- **Live-Änderung:** `RUN_COOK_SPEED` Stufe 1,0 → 2,0: 52 → 108 U/min in < 1 s. `RUN_COOK_DURATION` setzt die
+  **neue Restdauer ab jetzt** (`duration` springt auf 0, Lauf endet nach genau dem neuen Wert mit `finish`).
+- **Drehzahlkurve** (nicht linear): Stufe 1,0 ≈ 52, 2,0 ≈ 108, 5,0 ≈ 950, 9,0 ≈ 8 000, 10,0 ≈ 10 000 U/min.
+- **Turbo = eigener Modus** (App-Modus 7): `RUN_COOK_STRONG` aus dem Standby → `check_cover` (~2,5 s) → `status=10
+  strong`; **erst dann** `START_COOK` mit Profil roh 120 / 2 s → Stoß (MCU antwortet währenddessen ~3 s nicht,
+  danach 6 500 U/min abklingend). Danach bleibt `strong` aktiv bis `STOP_COOK_STRONG` → standby. Ein START während
+  `check_cover` wird verworfen; `STRONG` mitten in einem Lauf bewirkt keinen Stoß, `STOP_STRONG` beendet dann den Lauf.
+- **Ohne Topf:** Start → `status=8`, **errorcode 2** (Topf), nichts dreht. **Byte 8 ist kein Topfsensor** (blieb 1);
+  abgenommener Topf ist nur am Gewicht erkennbar (hier −2 429 g).
+
 ## Offene Punkte (brauchen aktuierende Live-Tests, mit Präsenz)
 - Exakte Payloads der `RUN_COOK_*`-Setter. (`CLEAR_WEIGHT_SET`: leer, belegt.)
-- Höhere Temperaturen/Stufen und Turbo (STRONG) noch nicht live geprüft.
+- Hohe Temperaturen (100/120 °C, Dampf), Mehrphasen-Profile und Warmhalten noch nicht live geprüft.
 
 ## Drehknopf (nicht über ttyS2)
 Der Drehknopf ist ein eigenes Kernel-Eingabegerät, unabhängig vom MCU: `/dev/input/event3` „EncodeKey"
