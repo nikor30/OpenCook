@@ -18,7 +18,9 @@ from opencook.drivers.c3os_serial.protocol import (
     ClampError,
     DeviceStatus,
     MethodCode,
+    Phase,
     build_manual_profile,
+    build_program,
     build_turbo_profile,
     decode_frame,
     encode_frame,
@@ -164,6 +166,19 @@ class SerialTransport:
             raise PresenceRequired(f"{what} braucht eine Präsenzbestätigung (Hartregel)")
         if not self._run:
             raise ProtocolError(f"{what}: kein von OpenCook gestarteter Lauf")
+
+    def start_program(self, phases: list[Phase], *, confirmed: bool = False) -> None:
+        """Mehrphasiges Programm starten. Live-Änderungen klemmen gegen die heißeste Phase."""
+        if not confirmed:
+            raise PresenceRequired("START_COOK braucht eine Präsenzbestätigung (Hartregel)")
+        self._expect_success(MethodCode.START_COOK_SET, build_program(phases))
+        hottest = max(phases, key=lambda ph: ph.temp_c or 0)
+        self._run = {
+            "duration_s": phases[0].duration_s,
+            "temp_c": hottest.temp_c,
+            "speed_level": max(ph.speed_level or 0 for ph in phases),
+            "reverse": phases[0].reverse,
+        }
 
     def set_run_temp(self, temp_c: int, *, confirmed: bool = False) -> None:
         self._require(confirmed, "Temperatur ändern")

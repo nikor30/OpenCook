@@ -293,6 +293,39 @@ def _check_clamps(temp_c: int | None, speed_level: int | None) -> None:
 RAW_SPEED_PER_LEVEL = 5
 
 
+@dataclass(frozen=True)
+class Phase:
+    """Eine Programm-Phase in OpenCook-Einheiten (20er-Stufen, °C, Sekunden)."""
+
+    duration_s: int
+    temp_c: int | None = None
+    speed_level: int | None = None
+    reverse: bool = False
+
+
+def build_program(phases: list[Phase]) -> bytes:
+    """Mehrphasiges Profil (max. 15 Phasen), jede Phase mit erzwungenen Sicherheits-Clamps.
+
+    Achtung: START_COOK_SET/IH-Befehle müssen in der Steuerschicht zusätzlich durch eine
+    Präsenzbestätigung freigegeben werden (Hartregel). Dieser Codec baut nur den Payload.
+    """
+    if not 1 <= len(phases) <= _PHASE_COUNT:
+        raise ClampError(f"1–{_PHASE_COUNT} Phasen erlaubt, nicht {len(phases)}")
+    for ph in phases:
+        _check_clamps(ph.temp_c, ph.speed_level)
+        if ph.duration_s <= 0:
+            raise ClampError("Phasendauer muss > 0 s sein")
+    profile = CookProfile.default()
+    profile.clear_phase_durations()
+    for i, ph in enumerate(phases):
+        profile.set_phase_duration(i, ph.duration_s)
+        profile.set_phase_temp(i, ph.temp_c or 0)
+        level = ph.speed_level or 0
+        profile.set_phase_speed(i, (-level if ph.reverse else level) * RAW_SPEED_PER_LEVEL)
+    profile.set_total_duration(sum(ph.duration_s for ph in phases))
+    return profile.to_bytes()
+
+
 def build_manual_profile(
     *,
     duration_s: int,
@@ -300,21 +333,8 @@ def build_manual_profile(
     speed_level: int | None = None,
     reverse: bool = False,
 ) -> bytes:
-    """Einphasiges Profil für einen manuellen Lauf, mit erzwungenen Sicherheits-Clamps.
-
-    Achtung: START_COOK_SET/IH-Befehle müssen in der Steuerschicht zusätzlich durch eine
-    Präsenzbestätigung freigegeben werden (Hartregel). Dieser Codec baut nur den Payload.
-    """
-    _check_clamps(temp_c, speed_level)
-    profile = CookProfile.default()
-    profile.clear_phase_durations()
-    profile.set_phase_duration(0, duration_s)
-    profile.set_total_duration(duration_s)
-    if temp_c is not None:
-        profile.set_phase_temp(0, temp_c)
-    level = 0 if speed_level is None else (-speed_level if reverse else speed_level)
-    profile.set_phase_speed(0, level * RAW_SPEED_PER_LEVEL)
-    return profile.to_bytes()
+    """Einphasiges Profil für einen manuellen Lauf (siehe `build_program`)."""
+    return build_program([Phase(duration_s, temp_c, speed_level, reverse)])
 
 
 # -- Payloads der Laufzeit-Befehle (Format aus dem Verhalten der App, clean-room) ----------

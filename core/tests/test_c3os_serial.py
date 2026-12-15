@@ -45,7 +45,8 @@ def test_decodes_real_device_status_frame() -> None:
     assert (index, method) == (1, MethodCode.STATUS_DATA)
     status = parse_status(data)
     assert status.status_label == "standby"
-    assert status.raw_temp_c == 27 and status.temp_c == 25
+    assert status.raw_temp_c == 27
+    assert status.temp_c == 25
     assert status.weight_g == 0
 
 
@@ -75,7 +76,8 @@ def test_parse_status_decodes_weight_temp_rpm() -> None:
     payload[16:20] = (300).to_bytes(4, "little")  # duration s
     status = parse_status(bytes(payload))
     assert status.status_label == "cooking"
-    assert status.raw_temp_c == 77 and status.temp_c == 75
+    assert status.raw_temp_c == 77
+    assert status.temp_c == 75
     assert status.motor_rpm == 1000
     assert status.weight_g == 500
     assert status.duration_s == 300
@@ -88,7 +90,7 @@ def test_parse_status_weight_is_signed() -> None:
 
 
 def test_parse_status_wrong_length() -> None:
-    with pytest.raises(ValueError):
+    with pytest.raises(ValueError, match="24"):
         parse_status(b"\x00" * 20)
 
 
@@ -115,7 +117,7 @@ def test_cookprofile_reverse_is_negative_speed() -> None:
 
 @pytest.mark.parametrize("seconds", [0, 30, 90, 300, 600, 3600, 7140])
 def test_duration_codec_roundtrips_under_128_minutes(seconds: int) -> None:
-    b0, b1 = _encode_duration(seconds)
+    assert _encode_duration(seconds)[0] < 0x80  # unter 128 min kein Stundenflag
     profile = CookProfile.default()
     profile.set_phase_duration(0, seconds)
     assert profile.get_phase_duration(0) == seconds
@@ -158,3 +160,28 @@ def test_max_level_maps_to_device_max() -> None:
     # App-Bereich ±100 roh = Geräte-Stufe ±10.0
     profile = CookProfile.from_bytes(build_manual_profile(duration_s=10, speed_level=20))
     assert profile.get_phase_speed(0) == 100
+
+
+def test_program_sets_every_phase_and_the_total() -> None:
+    from opencook.drivers.c3os_serial import Phase, build_program
+
+    blob = build_program(
+        [Phase(60, temp_c=100, speed_level=1, reverse=True), Phase(120, temp_c=70)]
+    )
+    profile = CookProfile.from_bytes(blob)
+    assert profile.get_phase_temp(0) == 100
+    assert profile.get_phase_speed(0) == -5  # Stufe 0,5 rückwärts
+    assert profile.get_phase_duration(1) == 120
+    assert profile.get_phase_temp(1) == 70
+    assert profile.get_phase_speed(1) == 0
+    assert profile.phase_count() == 2
+    assert profile.get_total_duration() == 180
+
+
+def test_program_clamps_every_phase() -> None:
+    from opencook.drivers.c3os_serial import Phase, build_program
+
+    with pytest.raises(ClampError):
+        build_program([Phase(60, temp_c=50), Phase(60, temp_c=100, speed_level=10)])
+    with pytest.raises(ClampError):
+        build_program([Phase(10)] * 16)

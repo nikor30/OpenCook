@@ -202,3 +202,18 @@ def test_turbo_gives_up_and_disarms_if_strong_is_never_reached(sim: C3osSimulato
     methods = [m for m, _ in sim.commands]
     assert MethodCode.START_COOK_SET not in methods
     assert methods[-1] == MethodCode.STOP_COOK_STRONG_SET
+
+
+def test_program_needs_presence_and_clamps_live_changes_against_the_hottest_phase(
+    sim: C3osSimulator,
+) -> None:
+    from opencook.drivers.c3os_serial import Phase
+
+    phases = [Phase(60, temp_c=50, speed_level=2), Phase(60, temp_c=100, speed_level=1)]
+    with SerialTransport(port=sim.port) as t:
+        with pytest.raises(PresenceRequired):
+            t.start_program(phases)
+        t.start_program(phases, confirmed=True)
+        with pytest.raises(ClampError):
+            t.set_run_speed(10, confirmed=True)  # Programm wird noch 100 °C heiß
+    assert [m for m, _ in sim.commands] == [MethodCode.START_COOK_SET]
