@@ -113,3 +113,11 @@ python tools/prop_logger.py            # Properties live mitloggen (ENV: OC_DEVI
   (temp +32, speed +37/dir +36, power, dauer, gewicht +28). Relevante Klassen: base/device/{serial,pack,common}
   (PowerPack, MethodCode, CookProfile, DeviceStatus, SerialFactory). Nächster Schritt: Clean-Room-Treiber in
   core/ + Validierung per Live-Sniff, sobald Gerät wach/NET-ADB wieder an.
+- 2026-12-15: Treiber `opencook.drivers.c3os_serial` (protocol/transport/simulator/reader) + Tests gebaut,
+  gegen den Simulator grün. ERSTKONTAKT am echten Gerät (read-only): NET-ADB war nach Reboot diesmal AN
+  (192.168.10.220:5555), Stock-App `am force-stop com.chunmi.multicooker3`, dann `STATUS_SET 0x20` → echte
+  `STATUS_DATA 0x21` dekodiert (standby, 25 °C, 0 g). ERKENNTNIS: RX-CRC ist **little-endian** (TX big-endian
+  wie die App; der MCU prüft eingehende CRC locker – nahm unsere big-endian-Befehle an). Treiber entsprechend
+  gefixt, echtes Frame als Regressionstest. Live-Zugriff per `adb exec-out` + toybox (dd/cat/base64/timeout);
+  der MCU sendet NICHTS unsolicited, antwortet nur auf Anfragen. Persistente `nc`-TCP-Brücke überlebt die
+  adb-shell-Session nicht → für SerialTransport-Live-Test noch offene Brücke.

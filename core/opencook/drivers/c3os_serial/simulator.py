@@ -93,7 +93,7 @@ class C3osSimulator:
             if frame is None:
                 return
             try:
-                index, method, data = decode_frame(frame)
+                index, method, data = decode_frame(frame, crc_little=False)  # Befehle sind big-endian
             except CRCError:
                 continue  # fehlerhafter Frame: ignorieren (die App retryt)
             conn.sendall(self._reply(index, method, data))
@@ -122,7 +122,7 @@ class C3osSimulator:
 
     def _reply(self, index: int, method: int, data: bytes) -> bytes:
         if method == MethodCode.STATUS_SET:
-            return encode_frame(MethodCode.STATUS_DATA, bytes(self.status), index)
+            return encode_frame(MethodCode.STATUS_DATA, bytes(self.status), index, crc_little=True)
         if method == MethodCode.CLEAR_WEIGHT_SET:
             self.set_weight(0)
             return self._ack(index)
@@ -132,7 +132,7 @@ class C3osSimulator:
         if method in (MethodCode.PAUSE_COOK_SET, MethodCode.STOP_COOK_SET):
             self.set_status_code(3 if method == MethodCode.PAUSE_COOK_SET else 0)
             return self._ack(index)
-        return encode_frame(MethodCode.FAIL, b"", index)
+        return encode_frame(MethodCode.FAIL, b"", index, crc_little=True)
 
     def _ack(self, index: int) -> bytes:
-        return encode_frame(MethodCode.SUCCESS, b"", index)
+        return encode_frame(MethodCode.SUCCESS, b"", index, crc_little=True)

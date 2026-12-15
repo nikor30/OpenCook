@@ -24,11 +24,29 @@ def test_default_profile_blob_is_valid() -> None:
     assert crc16_ccitt(blob[:-2]) == int.from_bytes(blob[-2:], "big") == 0x4E22
 
 
-def test_frame_roundtrip() -> None:
+def test_frame_roundtrip_command_path() -> None:
+    # Host→MCU: CRC big-endian (crc_little=False both Seiten).
     data = bytes([0x12, 0x34, 0x56])
     frame = encode_frame(MethodCode.RUN_COOK_TEMP_SET, data, index=7)
     assert frame[0] == 0x5A
-    assert decode_frame(frame) == (7, MethodCode.RUN_COOK_TEMP_SET, data)
+    assert decode_frame(frame, crc_little=False) == (7, MethodCode.RUN_COOK_TEMP_SET, data)
+
+
+def test_frame_roundtrip_reply_path() -> None:
+    # MCU→Host: CRC little-endian (Default beim Dekodieren).
+    frame = encode_frame(MethodCode.STATUS_DATA, b"\x00" * 24, index=5, crc_little=True)
+    assert decode_frame(frame) == (5, MethodCode.STATUS_DATA, b"\x00" * 24)
+
+
+def test_decodes_real_device_status_frame() -> None:
+    # Echte STATUS_DATA-Antwort vom Gerät (2026-12-15, Standby): CRC little-endian.
+    real = bytes.fromhex("5a01211800000000001b000001010201000000000000000000ba41216bd183")
+    index, method, data = decode_frame(real)
+    assert (index, method) == (1, MethodCode.STATUS_DATA)
+    status = parse_status(data)
+    assert status.status_label == "standby"
+    assert status.raw_temp_c == 27 and status.temp_c == 25
+    assert status.weight_g == 0
 
 
 def test_frame_length_is_little_endian_data_length() -> None:
@@ -40,11 +58,11 @@ def test_decode_rejects_bad_crc() -> None:
     frame = bytearray(encode_frame(MethodCode.STATUS_SET, index=1))
     frame[-1] ^= 0xFF
     with pytest.raises(CRCError):
-        decode_frame(bytes(frame))
+        decode_frame(bytes(frame), crc_little=False)
 
 
 def test_status_poll_frame() -> None:
-    index, method, data = decode_frame(status_poll_frame(index=3))
+    index, method, data = decode_frame(status_poll_frame(index=3), crc_little=False)
     assert (index, method, data) == (3, MethodCode.STATUS_SET, b"")
 
 

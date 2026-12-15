@@ -96,17 +96,22 @@ def crc16_ccitt(data: bytes) -> int:
     return crc
 
 
-def encode_frame(method: int, data: bytes = b"", index: int = 0) -> bytes:
-    """Ein Sende-Frame bauen. `index` wird von der I/O-Schicht rollend vergeben (1..254)."""
+def encode_frame(method: int, data: bytes = b"", index: int = 0, *, crc_little: bool = False) -> bytes:
+    """Ein Frame bauen. `index` wird von der I/O-Schicht rollend vergeben (1..254).
+
+    CRC-Byteordnung ist asymmetrisch (per Live-Sniff am Gerät bestätigt, 2026-12-15):
+    Host→MCU (Befehle) big-endian wie die App (`toPack`); MCU→Host (Antworten) little-endian.
+    Default big = der Sendepfad; der Simulator setzt `crc_little=True` für seine Antworten.
+    """
     body = bytes((START, index & 0xFF, method & 0xFF)) + len(data).to_bytes(2, "little") + data
-    return body + crc16_ccitt(body).to_bytes(2, "big")
+    return body + crc16_ccitt(body).to_bytes(2, "little" if crc_little else "big")
 
 
-def decode_frame(buf: bytes) -> tuple[int, int, bytes]:
-    """Frame prüfen und (index, method, data) liefern. CRC wird big-endian gelesen.
+def decode_frame(buf: bytes, *, crc_little: bool = True) -> tuple[int, int, bytes]:
+    """Frame prüfen und (index, method, data) liefern.
 
-    (Die App liest den CRC in `fromPack` little-endian – vermutlich ein RX-Bug; Wire-Wahrheit
-    ist big-endian wie in `toPack`. TODO: per Live-Sniff am Gerät bestätigen.)
+    Default little = MCU-Antworten (am Gerät belegt). Der Simulator liest eingehende Befehle
+    mit `crc_little=False`, weil der Host big-endian sendet.
     """
     if len(buf) < 7 or buf[0] != START:
         raise CRCError("kein gültiger Frame-Anfang")
@@ -114,7 +119,8 @@ def decode_frame(buf: bytes) -> tuple[int, int, bytes]:
     end = 5 + length
     if len(buf) < end + 2:
         raise CRCError("Frame zu kurz für angegebene Länge")
-    if int.from_bytes(buf[end : end + 2], "big") != crc16_ccitt(buf[:end]):
+    order = "little" if crc_little else "big"
+    if int.from_bytes(buf[end : end + 2], order) != crc16_ccitt(buf[:end]):
         raise CRCError("CRC16 verweht")
     return buf[1], buf[2], buf[5:end]
 

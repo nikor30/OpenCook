@@ -27,9 +27,11 @@
 - `method` = Opcode (Tabelle unten).
 - `length` = **Länge nur der `data`**, u16 **little-endian**. Leerer Frame = 7 Bytes.
 - `crc` = **CRC-16/CCITT** (XMODEM): Polynom `0x1021`, Init `0x0000`, MSB-first, über *alle*
-  Bytes außer den letzten 2. Übertragung **big-endian** (hi, lo) – belegt aus `PowerPack.toPack`
-  und `CookProfile.toHexData`. (Hinweis: `fromPack` liest CRC little-endian – wirkt wie ein
-  RX-Bug; Wire-Wahrheit ist big-endian. TODO: per sniff bestätigen.)
+  Bytes außer den letzten 2. **Byteordnung asymmetrisch** (am Gerät belegt, 2026-12-15):
+  Host→MCU (Befehle) **big-endian** wie `PowerPack.toPack`/`CookProfile.toHexData`; MCU→Host
+  (Antworten) **little-endian** wie `fromPack` (kein Bug – der Empfangspfad), belegt durch echte
+  `STATUS_DATA`-Frames. Der MCU nahm unsere big-endian-Befehle an und antwortete, prüft eingehende
+  CRC also locker.
 
 MCU-Antwort: gleiches Frame-Format; Antwort-`data` bei `*_DATA`-Opcodes bzw. `SUCCESS`(0)/`FAIL`(1).
 Leseseite liest in 32-Byte-Blöcken (`SerialPortClient`), Single-Thread-Queue, Dedup + Retry.
@@ -110,7 +112,12 @@ Header (Bytes 0–27) + **15 Phasen × 12 Bytes** + CRC16 (big-endian) am Ende. 
 Gemäß Projekt-Hartregeln beim Mappen ORF → Frames erzwingen: manuell max. 150 °C, Speed-Cap > 80 °C,
 Präsenzbestätigung vor Heiz-/Messerschritten. Der MCU meldet Fehler (Byte 11) – diese respektieren.
 
-## Offene Punkte (TODO: Live-Sniff `/dev/ttyS2` mit Root)
-- Exakte Payloads der `RUN_COOK_*`-Setter und `CLEAR_WEIGHT_SET`.
-- CRC-Endianness am RX bestätigen; Speed-Einheit/Max (Q4) am Gerät kalibrieren.
-- Reale Frames für Waage-Tara + manuellen Start gegen diese Doku verifizieren, bevor gegen echtes Gerät getestet wird.
+## Live am Gerät belegt (2026-12-15, read-only)
+- Über `/dev/ttyS2` (115200 8N1), Stock-App gestoppt, `STATUS_SET 0x20` → echte `STATUS_DATA 0x21`
+  (24 B), dekodiert zu `standby, 25 °C, 0 g` – Frame-Format, Opcodes und Status-Layout bestätigt.
+- RX-CRC ist little-endian (s. o.). Echtes Frame als Regressionstest in `test_c3os_serial.py`.
+
+## Offene Punkte (brauchen aktuierende Live-Tests, mit Präsenz)
+- Exakte Payloads der `RUN_COOK_*`-Setter und `CLEAR_WEIGHT_SET` (Tara).
+- Speed-Einheit/Max (Q4) am Gerät kalibrieren.
+- Waage-Tara + manuellen Start am Gerät gegen den Simulator verifizieren.
