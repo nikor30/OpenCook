@@ -8,7 +8,8 @@ FastAPI-Core + React-Web-GUI + Home Assistant (MQTT Discovery) + Rezept-Konverte
 Fahrplan & Phasen: **KICKSTART.md**. Protokollwissen: **docs/protocol/xiaomi-c3os.md**.
 
 ## Status
-- Aktuelle Phase: 5/8 – Koch-Modus (Runner) läuft; Read-only-Webansicht, HA-Integration, Statistik. Phase 0 erledigt 2026-10-05
+- Aktuelle Phase: 5/8 – Koch-Modus (Runner) läuft; Geräte-Oberfläche mit lokaler Steuerung (Panel), HA-Fernsteuerung, Statistik. Phase 0 erledigt 2026-10-05
+- Nächstes Feature der App: Rezept-Browser mit eigenen, kuratierten Rezepten und Bildern (kein Web-Browser). Offen: Bimbi als Lautsprecher über das Sony-Küchenradio (Bluetooth, Koppeln am Gerät nötig).
 - Offene Kernfragen GELÖST über die ttyS2-Protokollanalyse (docs/protocol/c3os-serial-ttyS2.md):
   Q1 = lokaler Start ist START_COOK_SET 0x80 + CookProfile-Blob (nicht der miIO-recipe-command);
   Q3 Rückwärtslauf = Phase speed type 2; Q7 Live-Gewicht = STATUS_DATA 0x21 Bytes 14–15 (g).
@@ -38,6 +39,9 @@ pip install -e "core[dev]"             # Dev-Umgebung (im Devcontainer automatis
 pytest -q core/tests                   # Backend-Tests
 pre-commit run --all-files             # ruff, mypy --strict, prettier, gitleaks
 python tools/prop_logger.py            # Properties live mitloggen (ENV: OC_DEVICE_IP, OC_DEVICE_TOKEN)
+python tools/demo.py                   # ganze Oberfläche mit Simulator + nachgestelltem HA auf :8090
+cd android && ./gradlew :app:testDebugUnitTest assembleRelease   # native App (ADR 0006)
+PYTHONPATH=core python tools/android_vectors.py   # Testvektoren für den Kotlin-Treiber neu schreiben
 ```
 
 ## Erkenntnisse (laufend ergänzen, mit Datum)
@@ -146,3 +150,60 @@ python tools/prop_logger.py            # Properties live mitloggen (ENV: OC_DEVI
 - 2026-12-15: Motor-Sondermodi per `Phase(motor_mode=3|5, motor_cycle, motor_ratio)`: live cycle ≈ Periode (s),
   ratio ≈ Einschaltdauer (s); Kneten roh 45 ≈ 700 U/min. Live-Abbruch „heat limit“ kann auch die Temperatur-
   grenze des Testskripts sein (Topf noch warm) – erst das Log prüfen.
+- 2026-12-15: Panel + Steuer-API (ADR 0005): `/` = `panel.html` (Standby mit HA-Kacheln, Koch-Sheet, eigene
+  Federn in `motion.js`), alte Statusseite unter `/live`. `SerialCooker` (Einstellung `serial` = host:port) liest
+  und steuert; `/api/control/*`. **Präsenzregel in der API:** Start/Fortsetzen/Höherstellen nur sofort vom
+  Bildschirm des Geräts (Absender-IP = `settings.ip` oder `OC_PANEL_HOSTS`), sonst 202 + Anfrage (120 s), die
+  nur das Panel bestätigen darf. HA-Kacheln per `/api/home` (Token bleibt im Core). HA-Integration 0.2.0 mit
+  Diensten `opencook.start/adjust/show_message` + Knöpfen; end-to-end im HA-Container gegen `tools/demo.py`
+  geprüft (Docker-Portfreigabe war auf claudehome kaputt → `--network host`). Noch NICHT am echten Gerät gelaufen.
+- 2026-12-15: Panel-Fallstricke: `focus()` auf ein Element in einem weggeschobenen Sheet scrollt die Bühne trotz
+  `overflow: hidden` → `focus({preventScroll: true})` + Scroll-Reset. Der Kompatibilitätstest schlägt auch bei
+  `?.`/`??` in Kommentaren an. Stufen: intern 0–20 (halbe Gerätestufen), angezeigt wird immer die Gerätestufe
+  0,5–10. Die Oberfläche ist nur noch dunkel (kein heller Modus mehr).
+- 2026-12-15: Native App `android/` (ADR 0006): Kotlin + Compose (nur foundation), steuert selbst über `/dev/ttyS2`,
+  API wie der Core auf :8080 (NanoHTTPD), Präsenzregel in `driver/Control.kt`. Gerät: Allwinner R818, 4× Cortex-A53,
+  **nur 32 Bit**, 2 GB RAM, API 29, 800×1280 @160 dpi (1 dp = 1 px), SELinux permissive, kein `su`; `/dev/ttyS2` ist
+  `crw-rw-rw-`. Build auf claudehome: SDK `/root/android-sdk`, Gradle-Wrapper in `android/`. Treiber-Parität über
+  `vectors.json` (Python schreibt, Kotlin prüft). Test am Gerät gegen den Simulator: `tools/simulator.py`,
+  `adb reverse tcp:5300 tcp:<port>`, `am start … --es link tcp:127.0.0.1:5300`. Knopf kommt nativ als F3/F4/F5 an
+  (keydown funktioniert). HOME-Rolle ist ein abgeschalteter `activity-alias` (`.Home`), damit die Installation den
+  Gerätestart nicht verändert. Core liest von der App, wenn `serial` = `http://<gerät>:8080` (`drivers/app.py`).
+  Stand: Abläufe am Gerät nur gegen den Simulator gelaufen; am echten MCU liest die App den Status (Standby, Waage),
+  Start/Stopp/Tara über die App: seit 2026-12-15 abends vom Nutzer am echten Gerät bedient (siehe unten). Drehknopf im Koch-Sheet = Einstellrad: Drehen ändert
+  Zeit/Temperatur/Stufe sofort, Drücken geht zum nächsten Wert, dann zu Start. Fallstrick: `adb exec-out screencap`
+  bremst den `adb reverse`-Tunnel zum Simulator → einzelne Status-Timeouts; der Treiber hält den letzten Stand 3 s.
+- 2026-12-15: `SerialCooker.adjust` stellt erst langsamer, dann heißer (sonst lehnt der Clamp „heißer + langsamer“ ab).
+- 2026-12-15: App-Design „Glas“: API 29 kann keinen Hintergrund weichzeichnen (kein RenderEffect) → Glas = heller
+  Schleier + Glanz oben + 1-dp-Rand (`Modifier.glass`), Sheets malen das Raumlicht (`backdrop()`) an fester Stelle neu
+  und legen `C.veil` darüber. Fallstrick: `Brush.radialGradient` mit Radius 0 (Größe noch nicht gemessen) wirft beim
+  Zeichnen → App stürzt beim Start ab. Schrift Figtree (OFL, variabel) in `res/font`, Lizenz in `android/licenses/`.
+- 2026-12-15: App flüssig halten (PowerVR GE8300, HWUI malt bei jeder Änderung das GANZE Fenster neu): Verläufe,
+  Rundrechteck-Ränder und Pfade (auch Icons!) kosten je ~0,3–0,5 ms pro Bild → einmal in ein unveränderliches Bitmap
+  malen und nur das Bild zeichnen (`Glass`, `Backdrop`, `icons` in `ui/Parts.kt`); Icons in Endfarbe ablegen, ein
+  `ColorFilter` kostet fast so viel wie der Pfad. Zustand nur dort lesen, wo er gebraucht wird; Zahlen der Waage nicht
+  animieren (nur der Bogen federt). Geschlossene Sheets nicht komponieren, verdeckten Standby einfrieren (`LocalLive`),
+  `Offscreen`-Layer nur während einer Bewegung. Messen: `dumpsys gfxinfo <pkg> framestats` – Stufen einzeln auswerten;
+  aufeinanderfolgende `IntendedVsync` zählen, nicht die Lücken von `FrameCompleted`. CPU-Takt ist nicht beeinflussbar
+  (sysfs nur root). Stand: Standby 7,5 ms GPU/Bild (vorher 12,7), Waage ~10,6 ms gesamt, Sheets 7–8 ms.
+- 2026-12-15: App-Funktionen: Tagesthemen (`ui/Theme.kt`, Sonnenstand für Deutschland-Mitte, Test mit
+  `am start … --ef hour 12.5`), Wecker + Eier-Programm + Waage + Musik + Türbild (`ui/Tools.kt`). Knopf: der erste
+  Druck zeigt nur, wo er steht – außer bei Wecker und Türbild, die er sofort schließt. Core: `POST /api/home/media`,
+  `GET /api/home/door/image` (nur für Panel-Hosts, sonst 403); Tür = erste gewählte `camera.*`, Klingel = gewähltes
+  `event.*` mit Geräteklasse `doorbell` (90 s). Ring liefert über HA nur Standbilder (Live ist WebRTC).
+  Start/Nachstellen/Stopp/Tara über die App sind am echten Gerät vom Nutzer bedient worden (App-Log 20:21–20:35).
+- 2026-12-15: Bildschirm ruht ohne Anwesenheit: Core-Einstellung `ha_wake` (`OC_HA_WAKE`) → `/api/home` liefert
+  `present` (ein Sensor „on“ oder vor < 30 s aus; `null` = unbekannt → wach bleiben). App: `Panel.rest()` dunkelt nach
+  2 min (`REST_AFTER_MS`) ohne Anwesenheit/Berührung ab, wenn nichts läuft (Job, Wecker, Tür, Anfrage, Hinweis);
+  „dunkel“ = schwarze Fläche + Fenster-Helligkeit 0, das Gerät schläft NICHT (System-Timeout bleibt unendlich,
+  WLAN/API bleiben an). Die weckende Berührung bzw. Knopfraste wird verschluckt. In Bimbis Küche: dieselben Sensoren
+  wie das Küchentablet (`/root/hometabletts/ha/devices.py`: Kamera-Bewegung, Wohnzimmer, Treppenhaus, Kühlschranktür).
+  Demo: `POST /demo/presence/off|on`. Fallstrick: `pkill -f <muster>` in einem Bash-Aufruf trifft die eigene Shell
+  (Exit 144, Rest läuft nicht) → `pgrep -f "tools/[s]imulator.py"`. Wenn jemand am Gerät ist, nicht auf den Simulator
+  umschalten (am 15.12. hat der Nutzer währenddessen Tara und Wecker bedient – gingen an den Simulator).
+- 2026-12-15: `converters/web.py` ist seit 4a1ee76 („Update web.py“) ein Syntaxfehler und sperrt seit e1d88b1 nichts
+  mehr; die Arbeitskopie repariert nur die Syntax und ist NICHT committet (nicht von Claude, Entscheidung des Nutzers).
+- 2026-12-15: Core für Bimbis Bildschirm läuft auf claudehome als `opencook-screen.service` (Port 8091, Arbeitsbaum +
+  `.venv`, HA-Token beim Start aus dem Tresor, Zustand in `/var/lib/opencook-screen`); die App hat `core` =
+  `http://192.168.10.40:8091`. Nach Änderungen am Core: `systemctl restart opencook-screen`. Der Core auf dem Pi
+  ist v0.1.0 ohne `/api/home`. 9 Tests in `test_url_import.py`/`test_cook.py` schlagen deshalb fehl.

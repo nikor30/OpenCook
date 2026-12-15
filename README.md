@@ -1,53 +1,65 @@
 # OpenCook
 
-Lokale, cloudfreie Anbindung des **Xiaomi Smart Cooking Robot** (EU, `chunmi.mfcp.c3os`):
-eigene Rezepte mit geführtem Koch-Modus, Live-Status im Browser und in Home Assistant, Koch- und
-Reinigungsstatistik – alles in einem Docker-Container im eigenen Netz.
+Lokale, cloudfreie Steuerung des **Xiaomi Smart Cooking Robot** (EU, `chunmi.mfcp.c3os`): eine
+eigene Oberfläche für den Bildschirm des Geräts, eigene Rezepte mit geführtem Koch-Modus,
+Fernsteuerung und Live-Status in Home Assistant, Koch- und Reinigungsstatistik – alles in einem
+Docker-Container im eigenen Netz.
 
-> **Nur lesend.** Das Gerät quittiert Schreibbefehle über die lokale Schnittstelle, führt sie aber
-> nicht aus (siehe [Protokoll](docs/protocol/xiaomi-c3os.md)). OpenCook liest deshalb nur und
-> verändert nichts am Gerät.
+> **Steuern nur mit Root.** Über das Netz (miIO) lässt sich das Gerät nur lesen. Steuern geht über
+> die serielle Schnittstelle im Gerät ([Protokoll](docs/protocol/c3os-serial-ttyS2.md)) und braucht
+> ein gerootetes Gerät mit einer Brücke zu `/dev/ttyS2`. Ohne Brücke zeigt OpenCook nur an.
 
 <p>
-  <img src="docs/screenshots/live-light.png" alt="Live-Status" width="49%" />
-  <img src="docs/screenshots/live-dark.png" alt="Live-Status im Dark Mode" width="49%" />
+  <img src="docs/screenshots/panel-home.png" alt="Standby mit Home-Assistant-Kacheln" width="32%" />
+  <img src="docs/screenshots/panel-cook.png" alt="Kochen" width="32%" />
+  <img src="docs/screenshots/panel-confirm.png" alt="Start aus der Ferne bestätigen" width="32%" />
 </p>
 
 ## Funktionen
 
+- **Oberfläche am Gerät:** Im Standby Uhr, Wetter, Waage und ausgewählte Home-Assistant-Kacheln
+  (Licht schalten, Szenen starten, Sensoren, Timer, Kalender). Zum Kochen ein großes Drehrad für
+  Zeit, Temperatur und Stufe, dazu Warmhalten, Kneten, Linkslauf und Tara. Bedienbar per Touch und
+  mit dem Drehknopf des Geräts.
+- **Präsenzregel:** Heizung und Messer starten nur, wenn jemand am Gerät steht. Ein Start vom Handy
+  oder aus Home Assistant erscheint am Gerät als Anfrage und läuft erst nach Bestätigung dort.
+  Stopp, Pause und Herunterstellen gehen von überall sofort.
+- **Home Assistant:** Dienste zum Starten und Ändern, Knöpfe für Stopp, Pause, Fortsetzen und Tara,
+  Sensoren für Status, Restzeit, Temperatur, Gewicht und Drehzahl, Nachrichten auf den Bildschirm
+  des Geräts ([Anleitung](docs/ha/README.md)).
 - **Eigene Rezepte:** Editor für Zutaten und Schritte (Maschine, Handgriff, Abwiegen, Warten),
   Import aus eingefügtem Text in Thermomix-Schreibweise oder von einer Rezept-URL (schema.org),
   Austausch als ORF-Datei (JSON).
-- **Koch-Modus:** zeigt jeden Schritt groß an – bei Maschinenschritten Temperatur, Zeit und Stufe zum
-  Einstellen am Display. OpenCook erkennt am Gerätestatus, wann der Schritt läuft und fertig ist,
-  und springt zum nächsten. Gedacht für ein Tablet neben dem Gerät.
-- **Live:** Status (Bereit, Kocht, Pausiert, Fertig, Nicht erreichbar), Restzeit und Rezept,
-  sekündlich aktualisiert. Optional Debug-Werte: Rezept-ID, Typ, Modus und alle Rohwerte.
+- **Koch-Modus:** zeigt jeden Schritt groß an und schickt Maschinenschritte mit einem Druck ans
+  Gerät. OpenCook erkennt am Gerätestatus, wann der Schritt läuft und fertig ist, und springt zum
+  nächsten. Ohne serielle Brücke stellt man die angezeigten Werte am Display selbst ein.
 - **Statistik:** Kochvorgänge, fertig gekochte Rezepte, gesamte Kochzeit, häufigste Rezepte,
   die letzten 30 Tage, Uhrzeiten und die letzten Vorgänge.
 - **Reinigung:** eigene Auswertung der Reinigungsprogramme – wann zuletzt gereinigt, und wie oft
   seitdem gekocht wurde.
-- **Einstellungen:** IP-Adresse und Token des Geräts direkt im Browser ändern; Debug-Werte ein- und
-  ausblenden.
-- **Home Assistant:** Integration mit Status, Restzeit, „Fertig um“, Rezept und mehr
-  ([Anleitung](docs/ha/README.md)).
-- Hell und dunkel, am Handy und am Tablet nutzbar.
+- **Einstellungen:** Geräteadresse, serielle Brücke, Home Assistant und dessen Kacheln direkt im
+  Browser; Rohwerte auf der Seite `/live`.
+- Dunkle Oberfläche, am Gerät (800 × 1280), am Handy und am Tablet nutzbar.
 
 ## Screenshots
 
-| Statistik (Beispieldaten) | Einstellungen |
-| --- | --- |
-| <img src="docs/screenshots/stats-light.png" alt="Statistik" width="420" /> | <img src="docs/screenshots/settings-light.png" alt="Einstellungen" width="420" /> |
+| Statistik | Einstellungen | Handy |
+| --- | --- | --- |
+| <img src="docs/screenshots/stats.png" alt="Statistik" width="300" /> | <img src="docs/screenshots/settings.png" alt="Einstellungen" width="300" /> | <img src="docs/screenshots/panel-phone.png" alt="Standby am Handy" width="200" /> |
 
-| Debug-Werte eingeblendet | Handy |
-| --- | --- |
-| <img src="docs/screenshots/live-debug-light.png" alt="Live-Status mit Debug-Werten" width="420" /> | <img src="docs/screenshots/live-phone.png" alt="Live-Status am Handy" width="260" /> |
+Alle Screenshots zeigen Beispieldaten aus `tools/demo.py` (Simulator und nachgestelltes Home
+Assistant). Neu erzeugen mit `tools/screenshots.py` (Aufruf steht im Skript).
 
-Dark Mode: [Statistik](docs/screenshots/stats-dark.png) ·
-[Einstellungen](docs/screenshots/settings-dark.png) ·
-[Debug-Werte](docs/screenshots/live-debug-dark.png).
-Die Statistik-Screenshots zeigen Beispieldaten; Live und Einstellungen stammen vom echten Gerät.
-Neu erzeugen mit `tools/screenshots.py` (Aufruf steht im Skript).
+## Ausprobieren ohne Gerät
+
+```bash
+pip install -e "core[dev]"
+python tools/demo.py          # http://127.0.0.1:8090/
+```
+
+Startet die ganze Oberfläche mit simuliertem Gerät und erfundenen Home-Assistant-Kacheln. Von
+`127.0.0.1` aus gilt der Browser als Bildschirm des Geräts; über die Netzwerkadresse des Rechners
+geöffnet ist er „aus der Ferne“, und Starts warten auf die Bestätigung.
 
 ## Schnellstart
 
@@ -69,15 +81,88 @@ gespeicherte Einstellungen haben Vorrang.
 Server `de`. Der Token wird nur im Docker-Volume gespeichert (Datei nur für den Dienst lesbar) und
 nie wieder über die API ausgegeben.
 
-**Hinweis:** Die Weboberfläche hat keine Anmeldung. Jeder im Netz kann den Status sehen und die
-Einstellungen ändern. Nicht ins Internet freigeben.
+**Steuern (gerootetes Gerät):** eine TCP-Brücke zu `/dev/ttyS2` starten (Befehle in
+[docs/protocol/c3os-serial-ttyS2.md](docs/protocol/c3os-serial-ttyS2.md)) und ihre Adresse unter
+Einstellungen → Gerät → *Serielle Brücke* eintragen, z. B. `127.0.0.1:5200`. Die Oberfläche auf dem
+Bildschirm des Geräts öffnen:
+
+```bash
+adb shell am start -n org.chromium.webview_shell/.WebViewBrowserActivity \
+  -a android.intent.action.VIEW -d http://<rechner>:8080/
+```
+
+Als „am Gerät“ gilt, wer von der eingetragenen IP-Adresse des Geräts kommt (weitere Adressen:
+Umgebungsvariable `OC_PANEL_HOSTS`, durch Kommas getrennt). Home Assistant für den
+Standby-Bildschirm steht ebenfalls unter Einstellungen.
+
+**Native App:** `android/` ist eine App für den Bildschirm des Geräts, die selbst über
+`/dev/ttyS2` steuert – ohne Brücke und zum Kochen auch ohne Core
+([ADR 0006](docs/adr/0006-native-app-on-the-cooker.md)). Stand: Starten, Nachstellen, Stoppen und
+Tara sind am echten Gerät per Finger und Drehknopf gelaufen (2026-12-15); Wecker, Eier-Programm,
+Musik und Türbild bisher nur gegen den Simulator – auf einem Gerät mit adb-Zugang und SELinux
+„permissive“.
+
+Im Koch-Sheet ist der Drehknopf das Einstellrad: Drehen ändert Zeit, Temperatur oder Stufe sofort,
+Drücken wechselt zum nächsten Wert und danach zu „Start“.
+
+Neben dem Kochen kann der Bildschirm, was man in der Küche sonst noch braucht:
+
+- **Wecker** bis 2 Stunden, mit Voreinstellungen (Ei, Tee); er läutet, bis jemand „OK“ tippt oder
+  den Knopf drückt, und übersteht einen Neustart der App.
+- **Eier im Topf kochen:** Die App führt durch Wasser einfüllen (die Waage zählt mit), Garkorb und
+  Start. Die Zeiten (11/13/15 min inkl. Aufheizen) sind Startwerte und noch nicht ausgekocht.
+- **Waage** groß, mit „Auf 0 stellen“.
+- **Licht, Musik, Haustür** über den Core und Home Assistant: Kacheln für die gewählten Entitäten,
+  Lautstärke und Titelwahl für einen `media_player`, und wenn es klingelt (`event` mit Geräteklasse
+  `doorbell`), erscheint das Bild der gewählten Kamera – ein Standbild, das sich alle 2 s erneuert.
+  Das Türbild liefert der Core nur an den Bildschirm des Geräts aus.
+- **Ruhen und Aufwachen:** Nennt man dem Core Anwesenheitssensoren (`ha_wake` in `PUT /api/settings`
+  oder `OC_HA_WAKE`, z. B. Bewegungsmelder der Küche), wird der Bildschirm dunkel, wenn zwei Minuten
+  lang niemand da ist und nichts läuft, und wacht auf, sobald ein Sensor anspricht – oder bei
+  Berührung, Drehknopf, Klingel, Wecker. Die Berührung, die aufweckt, löst sonst nichts aus. Ohne
+  Sensoren oder ohne Antwort von Home Assistant bleibt der Bildschirm an.
+
+Die Oberfläche ist warmes Glas vor dem Licht der Küche und folgt dem Tageslicht (Nacht, Dämmerung,
+tiefe Sonne, heller Tag – aus Datum und Uhrzeit berechnet); das Licht wird kräftiger, wenn
+der Topf heizt. Schrift: [Figtree](https://github.com/erikdkennedy/figtree) (SIL Open Font License,
+Text unter `android/licenses/`).
+
+| Standby (abends) | Kochen | Standby (tagsüber) |
+| --- | --- | --- |
+| <img src="docs/screenshots/app-home.png" alt="App: Standby am Abend" width="240" /> | <img src="docs/screenshots/app-cook.png" alt="App: Kochen" width="240" /> | <img src="docs/screenshots/app-day.png" alt="App: Standby am Tag" width="240" /> |
+
+| Wecker | Eier kochen |
+| --- | --- |
+| <img src="docs/screenshots/app-timer.png" alt="App: Wecker" width="240" /> | <img src="docs/screenshots/app-eggs.png" alt="App: Eier kochen" width="240" /> |
+
+```bash
+cd android && ./gradlew assembleRelease          # braucht JDK 17+ und das Android-SDK (API 34)
+adb install -r app/build/outputs/apk/release/app-release.apk
+adb shell cmd package compile -m speed -f io.github.nikor30.opencook   # vorab übersetzen
+adb shell am force-stop com.chunmi.multicooker3  # die Hersteller-App liest dieselbe Schnittstelle
+adb shell am start -n io.github.nikor30.opencook/.MainActivity \
+  --es core http://<rechner>:8080                # optional: Kacheln und Rezepte vom Core
+```
+
+Die App bietet auf Port 8080 dieselbe API wie der Core; die Home-Assistant-Integration kann also
+direkt auf das Gerät zeigen. Soll der Core mitlesen (Rezepte, Statistik), unter Einstellungen →
+*Serielle Brücke* `http://<gerät>:8080` eintragen. Zurück zur Hersteller-App: Einstellungen →
+*Original-App öffnen*. Soll das Gerät direkt in OpenCook starten:
+`adb shell pm enable io.github.nikor30.opencook/.Home` und beim nächsten Start OpenCook als
+Start-App wählen (rückgängig mit `pm disable`). Ohne Gerät testen: `tools/simulator.py` starten,
+`adb reverse tcp:5300 tcp:<port>` und die App mit `--es link tcp:127.0.0.1:5300` aufrufen.
+
+**Hinweis:** Die Weboberfläche hat keine Anmeldung. Jeder im Netz kann den Status sehen, die
+Einstellungen ändern, stoppen und einen Start anfragen – ausgeführt wird ein Start erst nach
+Bestätigung am Gerät. Nicht ins Internet freigeben.
 
 ## Rezepte und Koch-Modus
 
-Das Gerät lässt sich nicht fernstarten (Experimente E6/E7). Der Koch-Modus führt deshalb durch das
-Rezept: Du stellst die angezeigten Werte im manuellen Modus am Display ein und drückst Start;
-OpenCook sieht den Start, die Pause und das Ende und zeigt dann den nächsten Schritt. Werte
-außerhalb der Gerätegrenzen (35–150 °C, über 80 °C höchstens Stufe 6) werden beim Speichern
+Der Koch-Modus führt durch das Rezept. Mit serieller Brücke startet „Starten“ den Maschinenschritt
+am Gerät (aus der Ferne: „Ans Gerät senden“, dann am Gerät bestätigen). Ohne Brücke stellst du die
+angezeigten Werte im manuellen Modus am Display ein und drückst dort Start. In beiden Fällen sieht
+OpenCook den Start, die Pause und das Ende und zeigt dann den nächsten Schritt. Werte außerhalb
+der Gerätegrenzen (35–150 °C, über 80 °C höchstens Stufe 3 am Gerät) werden beim Speichern
 angezeigt und blockieren das Kochen.
 
 **Rezepte importieren:** Unter Rezepte → *Text einfügen* den Rezepttext (Titel, Zutaten,
