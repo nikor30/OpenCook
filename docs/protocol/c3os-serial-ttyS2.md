@@ -175,9 +175,31 @@ Präsenzbestätigung vor Heiz-/Messerschritten. Der MCU meldet Fehler (Byte 11) 
   weiter (`phase` 0→1→2), `duration` startet je Phase bei 0. Stufe 2,0 ≈ 120 U/min. Nach der letzten Phase
   `status=11 finish`, Heizung aus; bleibt `finish`, bis `STOP_COOK` → standby. Kein automatisches Warmhalten.
 
+## Eingebaute Modi der Stock-App (statisch, aus den Default-Profilen der App abgeleitet)
+Die App hat keine eigenen Befehle für Warmhalten, Reinigen oder Kneten: jeder Modus ist nur ein **CookProfile**
+mit passenden Phasenwerten, gestartet per `START_COOK_SET` wie ein manueller Lauf. Werte (nur Verhalten, keine Blobs):
+
+| Modus (App-ID) | Phasen | Header-Byte 7 |
+|---|---|---|
+| Manuell (1) | frei: Dauer/Temp/Stufe – entspricht `start_manual` | 0x81 |
+| Warmhalten (17) | 60 min, **70 °C**, Motor aus, Leistung 120 (App: 60–80 °C, max. 12 h) | **0x01** |
+| Vorreinigen (14) | 1:30 min, 60 °C, **speed type 3**, Betrag 60 (Stufe 6), motor cycle 6 / ratio 4 | 0x81 |
+| Tiefenreinigung (15) | 5 min 105 °C ohne Motor → 3 min 37 °C, speed type 3, Stufe 6 | 0x81 |
+| Teigreste entfernen (16) | 10 min 37 °C, type 3, Stufe 4 → 3 min 37 °C, type 3, Stufe 6 | 0x81 |
+| Teig kneten (8) | 5 min, keine Heizung, **speed type 5**, Betrag 45, motor cycle 6 / ratio 3 | 0x81 |
+| Schmoren (4) | 60 min 100 °C, rückwärts Betrag 5 (Stufe 0,5), motor cycle 60 / ratio 10 | 0x81 |
+| Dampfgaren (3) | 30 min **110 °C**, Motor aus, motor cycle 250 / ratio 1 | 0x84 |
+
+- **Neue speed types:** 3 = Intervall (vermutlich an/aus nach motor cycle/ratio, für Reinigung), 5 = Kneten.
+  Bisher kennt der Treiber nur 0/1/2. Bedeutung von cycle/ratio noch nicht live geprüft.
+- **Header-Byte 7** wird von keinem App-Setter angefasst, ist aber je Modus verschieden (0x01 Warmhalten, 0x84 Dampf,
+  sonst 0x81). Hypothese: steuert Betriebsart (z. B. `status=2 keep_warm` statt `finish`). Unser Default sendet 0x81.
+- Zusätzliche Phasenfelder `power`/`power cycle`/`power rate` (+33..+35) und `migration temp` (+31) sind je Modus
+  gesetzt; unser Builder übernimmt die Default-Werte.
+
 ## Offene Punkte (brauchen aktuierende Live-Tests, mit Präsenz)
 - Exakte Payloads der `RUN_COOK_*`-Setter. (`CLEAR_WEIGHT_SET`: leer, belegt.)
-- Warmhalten (`status=2`): wie die App es einschaltet, ist noch nicht ermittelt. Temperaturen >100 °C (trocken/Öl) ungeprüft.
+- Warmhalten: Profil bekannt (s. „Eingebaute Modi“); live prüfen, ob Header-Byte 7 = 0x01 `status=2` auslöst. Speed types 3/5 live prüfen. Temperaturen >100 °C (trocken/Öl) ungeprüft.
 
 ## Drehknopf (nicht über ttyS2)
 Der Drehknopf ist ein eigenes Kernel-Eingabegerät, unabhängig vom MCU: `/dev/input/event3` „EncodeKey"
