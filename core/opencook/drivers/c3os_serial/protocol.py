@@ -283,8 +283,9 @@ def _check_clamps(temp_c: int | None, speed_level: int | None) -> None:
         and speed_level is not None
         and speed_level > MAX_SPEED_WHEN_HOT
     ):
-        raise ClampError(
-            f"Stufe {speed_level} über {HOT_TEMP_C} °C nicht erlaubt (max. {MAX_SPEED_WHEN_HOT})"
+        raise ClampError(  # in the levels the cooker shows: two of ours make one of its
+            f"Stufe {speed_level / 2:g} über {HOT_TEMP_C} °C nicht erlaubt "
+            f"(max. {MAX_SPEED_WHEN_HOT / 2:g})"
         )
 
 
@@ -380,8 +381,8 @@ def _speed_bytes(speed_level: int, reverse: bool) -> bytes:
 
 
 def run_temp_payload(temp_c: int, *, speed_level: int | None) -> bytes:
-    """RUN_COOK_TEMP_SET: [°C]. Clamp gegen die aktuell laufende Stufe."""
-    _check_clamps(temp_c, speed_level)
+    """RUN_COOK_TEMP_SET: [°C], 0 = Heizung aus. Clamp gegen die aktuell laufende Stufe."""
+    _check_clamps(temp_c or None, speed_level)
     return bytes((temp_c,))
 
 
@@ -400,7 +401,7 @@ def proceed_payload(
     *, duration_s: int, temp_c: int | None, speed_level: int | None, reverse: bool = False
 ) -> bytes:
     """PROCEED_COOK_SET: [Dauer b0, b1, °C, Speed-Typ, Betrag]."""
-    _check_clamps(temp_c, speed_level)
+    _check_clamps(temp_c or None, speed_level)
     return (
         bytes(_encode_duration(duration_s))
         + bytes((temp_c or 0,))

@@ -72,9 +72,21 @@ def test_writable_routes_only_touch_local_data(tmp_path: Path) -> None:
         if method not in {"get", "head"}
     }
 
-    # Configuration, recipes and the cook-mode run. The cooker itself is never written to
-    # (the driver only sends get_properties, see test_xiaomi_c3os_state).
+    # Local data (configuration, recipes, the cook-mode run), control of the cooker (presence
+    # rule: test_control), presses and music on chosen Home Assistant entities (test_home).
     assert writable == {
+        ("/api/control/start", "POST"),
+        ("/api/control/resume", "POST"),
+        ("/api/control/run", "PUT"),
+        ("/api/control/confirm", "POST"),
+        ("/api/control/pending", "DELETE"),
+        ("/api/control/stop", "POST"),
+        ("/api/control/pause", "POST"),
+        ("/api/control/tare", "POST"),
+        ("/api/control/message", "POST"),
+        ("/api/control/message", "DELETE"),
+        ("/api/home/press", "POST"),
+        ("/api/home/media", "POST"),
         ("/api/settings", "PUT"),
         ("/api/recipes", "POST"),
         ("/api/recipes/{recipe_id}", "PUT"),
@@ -123,6 +135,11 @@ def test_settings_never_return_the_token(tmp_path: Path) -> None:
         "token_hint": "…abab",
         "show_debug": False,
         "configured": True,
+        "serial": "",
+        "ha_url": "",
+        "ha_token_set": False,
+        "ha_entities": [],
+        "ha_wake": [],
     }
 
 

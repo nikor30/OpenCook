@@ -101,6 +101,20 @@ class SerialTransport:
             remaining -= len(chunk)
         return b"".join(chunks)
 
+    def _drain(self) -> None:
+        """Verspätete Antworten verwerfen (der MCU schweigt z. B. während der Deckelverriegelung),
+        sonst würde die nächste Anfrage die alte Antwort lesen."""
+        if self._sock is None:
+            return
+        self._sock.setblocking(False)
+        try:
+            while self._sock.recv(256):
+                pass
+        except (BlockingIOError, OSError):
+            pass
+        finally:
+            self._sock.settimeout(self._timeout)
+
     def _read_frame(self) -> bytes:
         header = self._recv_exact(_HEADER_LEN)
         length = int.from_bytes(header[3:5], "little")
@@ -111,6 +125,7 @@ class SerialTransport:
         self.connect()
         if self._sock is None:
             raise TransportError("nicht verbunden")
+        self._drain()
         self._sock.sendall(encode_frame(method, data, self._next_index()))
         _, reply_method, reply_data = decode_frame(self._read_frame())
         return reply_method, reply_data
@@ -195,7 +210,7 @@ class SerialTransport:
         self._require(confirmed, "Temperatur ändern")
         payload = run_temp_payload(temp_c, speed_level=self._run["speed_level"])
         self._expect_success(MethodCode.RUN_COOK_TEMP_SET, payload)
-        self._run["temp_c"] = temp_c
+        self._run["temp_c"] = temp_c or None
 
     def set_run_speed(
         self, speed_level: int, *, reverse: bool = False, confirmed: bool = False

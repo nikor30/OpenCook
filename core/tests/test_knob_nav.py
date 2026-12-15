@@ -19,7 +19,7 @@ def page():  # type: ignore[no-untyped-def]
     with sync_api.sync_playwright() as p:
         try:
             browser = p.chromium.launch()
-        except Exception as err:  # noqa: BLE001 - Browser nicht installiert
+        except Exception as err:
             pytest.skip(f"kein Chromium für Playwright: {err}")
         pg = browser.new_page()
         yield pg
@@ -38,7 +38,7 @@ def focused(page) -> str:  # type: ignore[no-untyped-def]
 def test_turning_moves_focus_and_wraps(page) -> None:  # type: ignore[no-untyped-def]
     load(page)
     page.keyboard.press("F3")
-    assert focused(page) == "Live"  # erstes Element: erster Tab
+    assert focused(page) == "Start"  # erstes Element: erster Tab
     page.keyboard.press("F4")
     assert focused(page) == "go"  # links vom ersten -> letztes
 
@@ -77,4 +77,4 @@ def test_keyup_alone_is_enough(page) -> None:  # type: ignore[no-untyped-def]
     # Die Geräte-WebView (Chrome 74) liefert für F3 nur keyup, kein keydown.
     load(page)
     page.keyboard.up("F3")
-    assert focused(page) == "Live"
+    assert focused(page) == "Start"

@@ -35,6 +35,14 @@
       .checks .detail {
         overflow-wrap: anywhere;
       }
+      .picker {
+        max-height: 420px;
+        overflow-y: auto;
+      }
+      .picker .switch {
+        padding: 10px 0;
+        border-top: 1px solid var(--line);
+      }
       @media (max-width: 480px) {
         .checks li {
           grid-template-columns: 1.6em 1fr;
@@ -77,8 +85,69 @@
             >Noch kein Token gespeichert.</span
           >
         </div>
+        <div class="field">
+          <label for="serial">Serielle Brücke oder App auf dem Gerät</label>
+          <input
+            type="text"
+            id="serial"
+            autocomplete="off"
+            spellcheck="false"
+            placeholder="127.0.0.1:5200"
+          />
+          <span class="muted"
+            >Adresse der Brücke zu /dev/ttyS2 (host:port) oder der OpenCook-App
+            auf dem Gerät (http://host:8080; dann steuert die App und der Server
+            liest nur mit). Leer: nur Anzeige, keine Steuerung. Die IP-Adresse oben bestimmt, welcher Bildschirm als „am
+            Gerät“ gilt und Starts bestätigen darf.</span
+          >
+        </div>
         <button type="submit" id="save">Speichern und verbinden</button>
         <div class="notice" id="device-result" role="status" hidden></div>
+      </form>
+
+      <form class="card" id="ha-form" novalidate>
+        <h2>Home Assistant</h2>
+        <div class="field">
+          <label for="ha_url">Adresse</label>
+          <input
+            type="text"
+            id="ha_url"
+            inputmode="url"
+            autocomplete="off"
+            placeholder="http://homeassistant.local:8123"
+          />
+        </div>
+        <div class="field">
+          <label for="ha_token">Langlebiges Zugangstoken</label>
+          <input
+            type="password"
+            id="ha_token"
+            autocomplete="off"
+            spellcheck="false"
+          />
+          <span class="muted" id="ha-token-hint"></span>
+        </div>
+        <button type="submit" id="ha-save">Speichern</button>
+        <div class="notice" id="ha-result" role="status" hidden></div>
+        <div id="ha-pick" hidden>
+          <h2 style="margin-top: 20px">Kacheln im Standby</h2>
+          <div class="field">
+            <input
+              type="text"
+              id="ha-filter"
+              autocomplete="off"
+              placeholder="Suchen …"
+              aria-label="Geräte suchen"
+            />
+          </div>
+          <div class="picker" id="ha-list"></div>
+          <p class="muted" id="ha-count"></p>
+        </div>
+        <p class="muted">
+          Das Token bleibt auf diesem Server; der Bildschirm sieht nur die
+          gewählten Kacheln. Ein Antippen schaltet Licht, Schalter und Szenen;
+          Schlösser und Alarmanlagen werden nur angezeigt.
+        </p>
       </form>
 
       <form class="card" id="url-import" novalidate>
@@ -123,7 +192,8 @@
           <span>
             Debug-Werte anzeigen<br />
             <span class="muted"
-              >Rezept-ID, Typ, Modus und Rohwerte auf der Live-Seite</span
+              >Rezept-ID, Typ, Modus und Rohwerte auf der
+              <a href="/live">Live-Seite</a></span
             >
           </span>
           <input type="checkbox" id="show_debug" />
@@ -155,7 +225,93 @@
           ? `Token gespeichert (endet auf ${settings.token_hint.slice(1)}).`
           : "Noch kein Token gespeichert.";
         $("show_debug").checked = settings.show_debug;
+        $("serial").value = settings.serial || "";
+        $("ha_url").value = settings.ha_url || "";
+        $("ha_token").value = "";
+        $("ha-token-hint").textContent = settings.ha_token_set
+          ? "Token gespeichert. Leer lassen, um es zu behalten."
+          : "In Home Assistant: Profil → Sicherheit → Langlebige Zugangstoken.";
+        chosen = settings.ha_entities.slice();
+        if (settings.ha_url && settings.ha_token_set) loadEntities();
+        else $("ha-pick").hidden = true;
       }
+
+      // Tiles on the standby screen: order = order of choosing.
+      const MAX_TILES = 18;
+      let chosen = [];
+      let options = [];
+
+      function renderEntities() {
+        const words = $("ha-filter").value.trim().toLowerCase();
+        const rows = options
+          .filter(
+            (o) =>
+              !words ||
+              `${o.name} ${o.entity_id}`.toLowerCase().includes(words),
+          )
+          .map((o) => {
+            const box = document.createElement("input");
+            box.type = "checkbox";
+            box.checked = chosen.includes(o.entity_id);
+            box.disabled = !box.checked && chosen.length >= MAX_TILES;
+            box.addEventListener("change", () => toggleEntity(o.entity_id, box));
+            const text = document.createElement("span");
+            const id = document.createElement("span");
+            id.className = "muted";
+            id.textContent = o.entity_id;
+            text.append(o.name, document.createElement("br"), id);
+            const row = document.createElement("label");
+            row.className = "switch";
+            row.append(text, box);
+            return row;
+          });
+        $("ha-list").replaceChildren(...rows);
+        $("ha-count").textContent = `${chosen.length} von höchstens ${MAX_TILES} gewählt.`;
+      }
+
+      async function toggleEntity(id, box) {
+        const before = chosen;
+        chosen = box.checked ? chosen.concat(id) : chosen.filter((c) => c !== id);
+        try {
+          await save({ ha_entities: chosen });
+        } catch (err) {
+          chosen = before;
+          show($("ha-result"), "error", err.message);
+        }
+        renderEntities();
+      }
+
+      async function loadEntities() {
+        const r = await fetch("/api/home/entities", { cache: "no-store" });
+        const data = await r.json();
+        $("ha-pick").hidden = !r.ok;
+        if (!r.ok) return show($("ha-result"), "warn", data.detail);
+        options = data;
+        renderEntities();
+      }
+      $("ha-filter").addEventListener("input", renderEntities);
+
+      $("ha-form").addEventListener("submit", async (event) => {
+        event.preventDefault();
+        const result = $("ha-result");
+        $("ha-save").disabled = true;
+        try {
+          const data = await save({
+            ha_url: $("ha_url").value,
+            ha_token: $("ha_token").value,
+          });
+          show(
+            result,
+            "ok",
+            data.settings.ha_url ? "Gespeichert." : "Verbindung entfernt.",
+          );
+          fill(data.settings);
+        } catch (err) {
+          show(result, "error", err.message);
+        } finally {
+          $("ha-save").disabled = false;
+        }
+      });
 
       async function save(body) {
         const r = await fetch("/api/settings", {
@@ -182,10 +338,15 @@
           const data = await save({
             ip: $("ip").value,
             token: $("token").value,
+            serial: $("serial").value,
           });
           fill(data.settings);
           if (!data.settings.configured) {
-            show(result, "warn", "Gespeichert. Es fehlt noch ein Token.");
+            show(
+              result,
+              "warn",
+              "Gespeichert. Es fehlt noch ein Token oder die serielle Brücke.",
+            );
           } else if (data.reachable) {
             show(result, "ok", "Gespeichert. Das Gerät antwortet.");
           } else {

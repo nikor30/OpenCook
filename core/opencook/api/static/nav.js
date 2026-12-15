@@ -17,7 +17,7 @@ if (!Element.prototype.replaceChildren) {
       '<path d="M4 6h9M17 6h3M4 12h3M11 12h9M4 18h11M19 18h1"/><circle cx="15" cy="6" r="2"/><circle cx="9" cy="12" r="2"/><circle cx="17" cy="18" r="2"/>',
   };
   const TABS = [
-    { href: "/", icon: "live", label: "Live" },
+    { href: "/", icon: "live", label: "Start" },
     {
       href: "/recipes",
       icon: "recipes",
@@ -28,6 +28,7 @@ if (!Element.prototype.replaceChildren) {
     { href: "/settings", icon: "settings", label: "Einstellungen" },
   ];
   const nav = document.getElementById("tabs");
+  if (!nav) return; // the panel has its own dock
   nav.className = "tabs";
   nav.setAttribute("aria-label", "Bereiche");
   nav.innerHTML = TABS.map(
@@ -78,11 +79,18 @@ if (!Element.prototype.replaceChildren) {
       return;
     }
 
-    const items = [...document.querySelectorAll(FOCUSABLE)].filter((x) => x.offsetParent !== null);
+    // A page with layers (the panel's sheets) keeps the knob inside the top one via knobScope.
+    const scope = window.knobScope ? window.knobScope() : document;
+    const items = [...scope.querySelectorAll(FOCUSABLE)].filter((x) => x.offsetParent !== null);
     if (!items.length) return;
     const i = items.indexOf(el);
-    const next = i < 0 ? (step > 0 ? 0 : items.length - 1) : (i + step + items.length) % items.length;
-    items[next].focus();
+    if (i < 0) {
+      // Nothing focused yet: start at the layer's main control, not at whatever comes first.
+      const first = [...scope.querySelectorAll("[data-knob-first]")].find((x) => items.includes(x));
+      (first || items[step > 0 ? 0 : items.length - 1]).focus();
+      return;
+    }
+    items[(i + step + items.length) % items.length].focus();
   });
 
   // Fokus verlassen beendet den Einstellmodus (z. B. nach Touch woanders).

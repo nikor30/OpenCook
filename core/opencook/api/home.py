@@ -1,0 +1,95 @@
+"""Home Assistant on the standby screen. Only entities chosen in the settings are reachable."""
+
+from __future__ import annotations
+
+from collections.abc import Callable
+from typing import Literal
+
+import httpx
+from fastapi import APIRouter, HTTPException, Request, Response
+from pydantic import BaseModel, Field
+
+from opencook.ha.client import PRESS, EntityOption, HomeAssistant, HomeView
+from opencook.settings import ENTITY_PATTERN, DeviceSettings
+
+
+class Press(BaseModel):
+    entity_id: str
+
+
+class Media(BaseModel):
+    entity_id: str
+    action: Literal["play_pause", "next", "previous", "volume"]
+    volume: float | None = Field(None, ge=0, le=1)
+
+
+def make_router(
+    ha: HomeAssistant,
+    settings: Callable[[], DeviceSettings],
+    is_panel: Callable[[Request], bool],
+) -> APIRouter:
+    router = APIRouter(prefix="/api/home")
+
+    @router.get("")
+    async def get_home() -> HomeView:
+        return await ha.view(settings())
+
+    @router.post("/press", status_code=204)
+    async def press(body: Press) -> Response:
+        current = settings()
+        if not ENTITY_PATTERN.fullmatch(body.entity_id) or body.entity_id not in (
+            current.ha_entities
+        ):
+            raise HTTPException(404, "Diese Entität ist nicht für die Anzeige ausgewählt.")
+        if body.entity_id.split(".", 1)[0] not in PRESS:
+            raise HTTPException(409, "Diese Entität wird nur angezeigt.")
+        try:
+            await ha.press(current, body.entity_id)
+        except httpx.HTTPError as err:
+            raise HTTPException(502, "Home Assistant hat nicht geantwortet.") from err
+        return Response(status_code=204)
+
+    @router.post("/media", status_code=204)
+    async def media(body: Media) -> Response:
+        current = settings()
+        chosen = body.entity_id in current.ha_entities
+        if not chosen or not body.entity_id.startswith("media_player."):
+            raise HTTPException(404, "Dieser Lautsprecher ist nicht für die Anzeige ausgewählt.")
+        if body.action == "volume" and body.volume is None:
+            raise HTTPException(422, "Die Lautstärke fehlt.")
+        try:
+            await ha.media(current, body.entity_id, body.action, body.volume)
+        except httpx.HTTPError as err:
+            raise HTTPException(502, "Home Assistant hat nicht geantwortet.") from err
+        return Response(status_code=204)
+
+    @router.get("/door/image")
+    async def door_image(request: Request) -> Response:
+        """The picture of the chosen camera, for the cooker's own screen only.
+
+        Who stands at the door is nobody else's business on the network, and the page never
+        gets a Home Assistant address.
+        """
+        if not is_panel(request):
+            raise HTTPException(403, "Das Bild der Tür gibt es nur am Bildschirm des Geräts.")
+        current = settings()
+        camera = next((e for e in current.ha_entities if e.startswith("camera.")), None)
+        if camera is None:
+            raise HTTPException(404, "Es ist keine Kamera ausgewählt.")
+        try:
+            content, kind = await ha.image(current, camera)
+        except httpx.HTTPError as err:
+            raise HTTPException(502, "Home Assistant hat kein Bild geliefert.") from err
+        return Response(content, media_type=kind, headers={"Cache-Control": "no-store"})
+
+    @router.get("/entities")
+    async def list_entities() -> list[EntityOption]:
+        current = settings()
+        if not (current.ha_url and current.ha_token):
+            raise HTTPException(409, "Home Assistant ist noch nicht eingerichtet.")
+        try:
+            return await ha.entities(current)
+        except (httpx.HTTPError, ValueError, KeyError) as err:
+            raise HTTPException(502, "Home Assistant hat nicht geantwortet.") from err
+
+    return router

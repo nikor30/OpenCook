@@ -78,16 +78,16 @@
         font-variant-numeric: tabular-nums;
       }
       .phase.ready {
-        background: color-mix(in srgb, var(--accent) 15%, transparent);
+        background: rgba(255, 159, 10, 0.15);
       }
       .phase.running {
-        background: color-mix(in srgb, var(--ok) 18%, transparent);
+        background: rgba(48, 209, 88, 0.18);
       }
       .phase.stopped {
-        background: color-mix(in srgb, var(--danger) 15%, transparent);
+        background: rgba(255, 69, 58, 0.15);
       }
       .phase.done {
-        background: color-mix(in srgb, var(--ok) 25%, transparent);
+        background: rgba(48, 209, 88, 0.25);
       }
       .controls {
         display: grid;
@@ -177,8 +177,44 @@
         );
       }
 
-      function phaseBox(view, device, step) {
+      // Sends the step to the cooker. From the cooker's own screen it starts; from anywhere else
+      // it waits there for a confirmation (presence rule).
+      function startButton(view, control, step) {
+        if (control.pending)
+          return el("span", { class: "muted" }, "Wartet auf Bestätigung am Gerät …");
+        const s = view.settings;
+        const job = {
+          mode: "manual",
+          duration_s: s.duration_s,
+          temp_c: s.temp_c,
+          speed_level: s.speed_level,
+          reverse: s.reverse,
+          name: (step.title || view.run.recipe.title).slice(0, 80),
+          source: "Kochmodus",
+        };
+        return el(
+          "button",
+          { onclick: () => act("/api/control/start", "POST", job) },
+          control.panel ? "Starten" : "Ans Gerät senden",
+        );
+      }
+
+      function phaseBox(view, device, step, control) {
         const { phase } = view.run;
+        const canStart =
+          control.available &&
+          view.settings &&
+          (phase === "ready" || phase === "stopped") &&
+          ![1, 3, 9, 10].includes(device.status); // already running or locking the lid
+        if (step.kind === "machine" && canStart) {
+          return el(
+            "div",
+            { class: `phase ${phase}` },
+            phase === "stopped" ? "Gestoppt." : "Deckel zu? Dann starten.",
+            el("span", { class: "count" }),
+            startButton(view, control, step),
+          );
+        }
         if (step.kind === "machine") {
           const remaining =
             device.reachable && device.remaining_s
@@ -225,7 +261,7 @@
         );
       }
 
-      function render(view, device) {
+      function render(view, device, control) {
         const content = $("content");
         if (!view) {
           content.replaceChildren(
@@ -285,7 +321,7 @@
           tiles.push(
             tile(
               s.speed_level
-                ? `${s.speed_level}${s.reverse ? " ↺" : ""}`
+                ? `${(s.speed_level / 2).toFixed(1).replace(".", ",")}${s.reverse ? " ↺" : ""}` // device shows 0,5–10
                 : "aus",
               s.reverse ? "Stufe, rückwärts" : "Stufe",
             ),
@@ -332,7 +368,7 @@
               ? el("div", { class: "text" }, stepText(step.text, ingredients))
               : null,
           ),
-          phaseBox(view, device, step),
+          phaseBox(view, device, step, control),
           el(
             "div",
             { class: "controls" },
@@ -409,11 +445,12 @@
 
       async function refresh() {
         try {
-          const [view, device] = await Promise.all([
+          const [view, device, control] = await Promise.all([
             api("/api/cook"),
             api("/api/state"),
+            api("/api/control"),
           ]);
-          render(view, device);
+          render(view, device, control);
         } catch (err) {
           $("content").replaceChildren(
             el("div", { class: "notice error" }, err.message),

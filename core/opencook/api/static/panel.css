@@ -1,0 +1,855 @@
+/* The panel: standby screen and cooking sheet. Portrait 800 × 1280 on the cooker, also fine on a
+   phone. Chrome 74 on the device: no flex gap, clamp(), inset, aspect-ratio; blur is an extra. */
+body.panel {
+  padding: 0;
+  height: 100vh;
+  overflow: hidden;
+  -webkit-user-select: none;
+  user-select: none;
+  touch-action: manipulation;
+}
+.stage {
+  position: relative;
+  max-width: 800px;
+  height: 100%;
+  margin: 0 auto;
+  overflow: hidden;
+}
+.panel svg {
+  fill: none;
+  stroke: currentColor;
+  stroke-width: 1.8;
+  stroke-linecap: round;
+  stroke-linejoin: round;
+}
+
+/* Ambient light: cool when idle, an ember glow that follows the pot's temperature, green when done */
+.ambient,
+.ambient div {
+  position: absolute;
+  top: 0;
+  right: 0;
+  bottom: 0;
+  left: 0;
+  pointer-events: none;
+}
+.ambient div {
+  transition: opacity 1.6s ease;
+}
+.ambient .cool {
+  background: radial-gradient(120% 55% at 15% 0%, rgba(56, 96, 168, 0.34), rgba(0, 0, 0, 0) 70%);
+}
+.ambient .warm {
+  opacity: 0;
+  background: radial-gradient(130% 60% at 50% 105%, rgba(255, 110, 20, 0.62), rgba(0, 0, 0, 0) 72%);
+}
+.ambient .done {
+  opacity: 0;
+  background: radial-gradient(130% 60% at 50% 105%, rgba(48, 209, 88, 0.42), rgba(0, 0, 0, 0) 72%);
+}
+
+/* ---------- Standby ---------- */
+.home {
+  position: absolute;
+  top: 0;
+  right: 0;
+  bottom: 0;
+  left: 0;
+  display: flex;
+  flex-direction: column;
+  padding: 20px 28px 0;
+  transform-origin: 50% 30%;
+  will-change: transform, opacity;
+}
+.statusbar {
+  flex: none;
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  height: 48px;
+}
+.pill {
+  display: flex;
+  align-items: center;
+  height: 44px;
+  padding: 0 18px 0 14px;
+  border-radius: 22px;
+  background: rgba(255, 255, 255, 0.09);
+  color: var(--text);
+  font-size: 16px;
+  font-variant-numeric: tabular-nums;
+}
+.pill .dot {
+  width: 10px;
+  height: 10px;
+  margin-right: 10px;
+  border-radius: 50%;
+  background: var(--off);
+  transition: background 0.3s;
+}
+.pill.ok .dot {
+  background: var(--ok);
+}
+.pill.run .dot {
+  background: var(--heat);
+  box-shadow: 0 0 0 5px rgba(255, 159, 10, 0.22);
+}
+.pill.err .dot {
+  background: var(--danger);
+}
+.weather {
+  display: flex;
+  align-items: center;
+  color: var(--muted);
+  font-size: 18px;
+  font-weight: 500;
+}
+.weather svg {
+  width: 26px;
+  height: 26px;
+  margin-right: 8px;
+  color: var(--text);
+}
+.weather b {
+  color: var(--text);
+  font-weight: 600;
+  margin-right: 8px;
+}
+.clock {
+  flex: none;
+  text-align: center;
+  padding: 3vh 0 3.5vh;
+}
+.time {
+  font-size: 25vw;
+  line-height: 0.95;
+  font-weight: 200;
+  letter-spacing: -0.045em;
+  font-variant-numeric: tabular-nums;
+}
+.date {
+  margin-top: 12px;
+  color: var(--muted);
+  font-size: 22px;
+  font-weight: 500;
+  letter-spacing: -0.01em;
+}
+@media (min-width: 800px) {
+  .time {
+    font-size: 200px;
+  }
+}
+@media (max-width: 480px) {
+  .date {
+    font-size: 17px;
+  }
+}
+
+/* Tiles scroll under the dock and fade out where they meet it */
+.tiles-wrap {
+  flex: 1;
+  min-height: 0;
+  overflow-y: auto;
+  margin: 0 -28px;
+  padding: 4px 28px 150px;
+  -webkit-mask-image: linear-gradient(#000 0, #000 calc(100% - 170px), rgba(0, 0, 0, 0) calc(100% - 104px));
+  mask-image: linear-gradient(#000 0, #000 calc(100% - 170px), rgba(0, 0, 0, 0) calc(100% - 104px));
+  scrollbar-width: none;
+}
+.tiles-wrap::-webkit-scrollbar {
+  display: none;
+}
+.tiles {
+  display: grid;
+  grid-template-columns: repeat(3, 1fr);
+  gap: 12px;
+}
+@media (max-width: 560px) {
+  .tiles {
+    grid-template-columns: repeat(2, 1fr);
+  }
+}
+.tile {
+  position: relative;
+  display: flex;
+  flex-direction: column;
+  justify-content: space-between;
+  min-width: 0;
+  height: 128px;
+  padding: 14px 16px;
+  border-radius: 26px;
+  background: rgba(255, 255, 255, 0.075);
+  box-shadow: inset 0 1px 0 rgba(255, 255, 255, 0.07);
+  color: var(--text);
+  font-weight: 400;
+  line-height: 1.2;
+  text-align: left;
+  transition:
+    transform 0.1s ease-out,
+    background 0.25s,
+    color 0.25s,
+    opacity 0.25s;
+}
+.tile svg {
+  width: 30px;
+  height: 30px;
+  color: var(--muted);
+  transition: color 0.25s;
+}
+.tile .text {
+  display: block;
+  min-width: 0;
+}
+.tile .name,
+.tile .value {
+  display: block;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+.tile .name {
+  font-size: 16px;
+  font-weight: 600;
+}
+.tile .value {
+  margin-top: 3px;
+  color: var(--muted);
+  font-size: 15px;
+  font-variant-numeric: tabular-nums;
+}
+/* Something that is on looks lit, as in a room */
+.tile.on {
+  background: rgba(255, 255, 255, 0.94);
+  color: #1a1a1c;
+}
+.tile.on svg {
+  color: #f09a00;
+}
+.tile.on .value {
+  color: rgba(0, 0, 0, 0.56);
+}
+/* Readings are not buttons: the number is the content */
+div.tile {
+  background: rgba(255, 255, 255, 0.045);
+}
+div.tile .name {
+  color: var(--muted);
+  font-size: 14px;
+  font-weight: 500;
+}
+div.tile .value {
+  margin-top: 2px;
+  color: var(--text);
+  font-size: 25px;
+  font-weight: 600;
+  letter-spacing: -0.02em;
+}
+div.tile.on svg {
+  color: var(--heat);
+}
+div.tile.on {
+  background: rgba(255, 159, 10, 0.16);
+  color: var(--text);
+}
+div.tile.on .value {
+  color: var(--text);
+}
+/* A reading you can also press (the scale: tap for tare) */
+.tile .badge {
+  position: absolute;
+  top: 16px;
+  right: 16px;
+  color: var(--muted);
+  font-size: 14px;
+  font-weight: 600;
+}
+.tile.reading .name {
+  color: var(--muted);
+  font-size: 14px;
+  font-weight: 500;
+}
+.tile.reading .value {
+  margin-top: 2px;
+  color: var(--text);
+  font-size: 25px;
+  font-weight: 600;
+  letter-spacing: -0.02em;
+}
+.tile.gone {
+  opacity: 0.4;
+}
+.home-hint {
+  margin: 8px 4px;
+  color: var(--faint);
+  font-size: 16px;
+  text-align: center;
+}
+.home-hint a {
+  color: var(--muted);
+}
+
+.dock {
+  position: absolute;
+  right: 20px;
+  bottom: 20px;
+  left: 20px;
+  display: flex;
+  height: 92px;
+  padding: 8px;
+  border-radius: 34px;
+  background: rgba(40, 40, 43, 0.96);
+  box-shadow:
+    0 14px 44px rgba(0, 0, 0, 0.55),
+    inset 0 1px 0 rgba(255, 255, 255, 0.1);
+}
+@supports ((-webkit-backdrop-filter: blur(1px)) or (backdrop-filter: blur(1px))) {
+  .dock {
+    background: rgba(72, 72, 78, 0.5);
+    -webkit-backdrop-filter: blur(30px) saturate(180%);
+    backdrop-filter: blur(30px) saturate(180%);
+  }
+}
+.dock a,
+.dock button {
+  flex: 1;
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  justify-content: center;
+  min-width: 0;
+  padding: 0;
+  border-radius: 26px;
+  background: none;
+  color: var(--muted);
+  font-size: 13px;
+  font-weight: 600;
+  text-decoration: none;
+  transition: transform 0.1s ease-out;
+}
+.dock a:active {
+  transform: scale(0.95);
+}
+.dock svg {
+  width: 28px;
+  height: 28px;
+  margin-bottom: 5px;
+}
+.dock .primary {
+  flex: 1.7;
+  flex-direction: row;
+  background: var(--accent);
+  color: var(--on-accent);
+  font-size: 21px;
+  letter-spacing: -0.01em;
+}
+.dock .primary svg {
+  margin: 0 10px 0 0;
+  stroke-width: 2;
+}
+@media (max-width: 480px) {
+  .home {
+    padding: 14px 18px 0;
+  }
+  .tiles-wrap {
+    margin: 0 -18px;
+    padding: 4px 18px 140px;
+  }
+  .dock {
+    right: 12px;
+    bottom: 12px;
+    left: 12px;
+    height: 80px;
+  }
+  .dock .primary {
+    font-size: 18px;
+  }
+  .dock a {
+    font-size: 11px;
+  }
+}
+
+/* ---------- Sheets ---------- */
+.scrim {
+  position: absolute;
+  top: 0;
+  right: 0;
+  bottom: 0;
+  left: 0;
+  background: #000;
+  opacity: 0;
+  pointer-events: none;
+}
+.sheet {
+  position: absolute;
+  top: 28px;
+  right: 0;
+  bottom: 0;
+  left: 0;
+  display: flex;
+  flex-direction: column;
+  visibility: hidden;
+  border-radius: 38px 38px 0 0;
+  background: #1a1a1c;
+  box-shadow:
+    0 -24px 70px rgba(0, 0, 0, 0.65),
+    inset 0 1px 0 rgba(255, 255, 255, 0.12);
+  transform: translateY(110%);
+  will-change: transform;
+}
+.grab {
+  position: relative;
+  flex: none;
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  height: 84px;
+  padding: 18px 20px 0 28px;
+  cursor: grab;
+  touch-action: none;
+}
+.grab::before {
+  content: "";
+  position: absolute;
+  top: 10px;
+  left: 50%;
+  width: 44px;
+  height: 5px;
+  margin-left: -22px;
+  border-radius: 3px;
+  background: rgba(255, 255, 255, 0.28);
+}
+.sheet h1 {
+  font-size: 30px;
+  font-weight: 700;
+}
+.round {
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  width: 48px;
+  height: 48px;
+  padding: 0;
+  border-radius: 50%;
+  background: rgba(255, 255, 255, 0.1);
+  color: var(--muted);
+}
+.round svg {
+  width: 24px;
+  height: 24px;
+  stroke-width: 2.2;
+}
+.sheet-body {
+  flex: 1;
+  display: flex;
+  flex-direction: column;
+  min-height: 0;
+  overflow-y: auto;
+  scrollbar-width: none;
+}
+.sheet-body::-webkit-scrollbar {
+  display: none;
+}
+
+/* The dial shows and changes the selected value. --c is that value's colour. */
+.dial {
+  --c: var(--text);
+  position: relative;
+  flex: none;
+  width: 46vh;
+  max-width: 540px;
+  margin: auto; /* takes the free height, so the controls sit by the thumb */
+  cursor: grab;
+  touch-action: none;
+  will-change: transform;
+}
+.dial::before {
+  content: "";
+  display: block;
+  padding-top: 100%;
+}
+.dial svg {
+  position: absolute;
+  top: 0;
+  left: 0;
+  width: 100%;
+  height: 100%;
+  overflow: visible;
+}
+.dial .track {
+  stroke: rgba(255, 255, 255, 0.09);
+  stroke-width: 7;
+  stroke-dasharray: 414.69 552.92;
+}
+.dial .arc {
+  stroke: var(--c);
+  stroke-width: 7;
+  transition: stroke 0.3s;
+}
+.dial .thumb {
+  fill: #fff;
+  stroke: none;
+  transition: opacity 0.2s;
+}
+.dial .actual {
+  fill: #1a1a1c;
+  stroke: var(--hot);
+  stroke-width: 2;
+  opacity: 0;
+  transition: opacity 0.3s;
+}
+.dial.locking .arc {
+  animation: breathe 1.6s ease-in-out infinite;
+}
+@keyframes breathe {
+  50% {
+    opacity: 0.35;
+  }
+}
+.readout {
+  position: absolute;
+  top: 0;
+  right: 0;
+  bottom: 0;
+  left: 0;
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  justify-content: center;
+  pointer-events: none;
+}
+.readout .label {
+  color: var(--c);
+  font-size: 17px;
+  font-weight: 600;
+  letter-spacing: 0.01em;
+  transition: color 0.3s;
+}
+.readout .value {
+  margin: 4px 0 6px;
+  font-size: 100px;
+  font-weight: 300;
+  line-height: 1;
+  letter-spacing: -0.045em;
+  font-variant-numeric: tabular-nums;
+}
+.readout .value.word {
+  font-size: 64px;
+  font-weight: 500;
+  letter-spacing: -0.03em;
+}
+.readout .sub {
+  min-height: 1.4em;
+  color: var(--muted);
+  font-size: 18px;
+  font-weight: 500;
+  font-variant-numeric: tabular-nums;
+}
+
+.params {
+  flex: none;
+  display: grid;
+  grid-template-columns: repeat(3, 1fr);
+  gap: 12px;
+  margin-top: 3vh;
+  padding: 0 28px;
+}
+.param {
+  --c: var(--text);
+  position: relative;
+  display: block;
+  height: 108px;
+  padding: 14px 16px;
+  overflow: hidden;
+  border-radius: 26px;
+  background: rgba(255, 255, 255, 0.07);
+  cursor: pointer;
+  transition:
+    transform 0.1s ease-out,
+    background 0.2s,
+    box-shadow 0.2s,
+    opacity 0.2s;
+}
+.param:active {
+  transform: scale(0.97);
+}
+.param[data-param="temp"] {
+  --c: var(--heat);
+}
+.param[data-param="speed"] {
+  --c: var(--speed);
+}
+.param input {
+  position: absolute;
+  width: 1px;
+  height: 1px;
+  opacity: 0;
+  pointer-events: none;
+  outline: none !important;
+}
+.param .k,
+.param .v {
+  display: block;
+}
+.param .k {
+  color: var(--muted);
+  font-size: 14px;
+  font-weight: 600;
+}
+.param .v {
+  margin-top: 4px;
+  font-size: 31px;
+  font-weight: 600;
+  letter-spacing: -0.02em;
+  font-variant-numeric: tabular-nums;
+}
+.param .bar {
+  position: absolute;
+  right: 16px;
+  bottom: 13px;
+  left: 16px;
+  height: 4px;
+  overflow: hidden;
+  border-radius: 2px;
+  background: rgba(255, 255, 255, 0.1);
+}
+.param .bar i {
+  display: block;
+  height: 100%;
+  border-radius: 2px;
+  background: var(--c);
+  transform: scaleX(0);
+  transform-origin: 0 50%;
+  transition: transform 0.25s ease-out;
+}
+.param.sel {
+  background: rgba(255, 255, 255, 0.13);
+  box-shadow: inset 0 0 0 2px var(--c);
+}
+/* Knob pressed on a value: turning now changes it */
+.param.adjust {
+  box-shadow:
+    inset 0 0 0 3px var(--c),
+    0 0 0 5px rgba(255, 255, 255, 0.1);
+}
+.param.locked {
+  opacity: 0.35;
+  pointer-events: none;
+}
+
+.options {
+  flex: none;
+  display: flex;
+  margin-top: 12px;
+  padding: 0 28px;
+}
+.seg {
+  flex: 1;
+  display: flex;
+  padding: 4px;
+  border-radius: 20px;
+  background: rgba(255, 255, 255, 0.07);
+}
+.seg button {
+  flex: 1;
+  height: 50px;
+  padding: 0;
+  border-radius: 16px;
+  background: none;
+  color: var(--muted);
+  font-size: 17px;
+  transition:
+    transform 0.1s ease-out,
+    background 0.2s,
+    color 0.2s;
+}
+.seg button[aria-pressed="true"] {
+  background: rgba(255, 255, 255, 0.17);
+  color: var(--text);
+}
+.chip {
+  flex: 1;
+  display: flex;
+  align-items: center;
+  height: 58px;
+  padding: 0 18px;
+  border-radius: 20px;
+  background: rgba(255, 255, 255, 0.07);
+  color: var(--text);
+  font-size: 17px;
+  font-variant-numeric: tabular-nums;
+}
+.chip + .chip {
+  margin-left: 12px;
+}
+.chip svg {
+  width: 24px;
+  height: 24px;
+  margin-right: 10px;
+  color: var(--muted);
+}
+.chip[aria-pressed="true"] {
+  background: rgba(100, 210, 255, 0.2);
+  color: var(--speed);
+}
+.chip[aria-pressed="true"] svg {
+  color: var(--speed);
+}
+.chip-action {
+  margin-left: auto;
+  color: var(--muted);
+  font-size: 15px;
+}
+.hint {
+  flex: none;
+  min-height: 24px;
+  margin: 14px 28px 0;
+  color: var(--muted);
+  font-size: 16px;
+  text-align: center;
+}
+.hint.bad {
+  color: var(--hot);
+}
+.actions {
+  flex: none;
+  display: flex;
+  margin-top: auto;
+  padding: 14px 28px 28px;
+}
+.actions button {
+  flex: 1;
+  height: 86px;
+  border-radius: 30px;
+  font-size: 25px;
+  letter-spacing: -0.01em;
+}
+.actions button + button {
+  margin-left: 12px;
+}
+.go {
+  background: var(--ok);
+  color: #03240d;
+}
+.neutral {
+  background: rgba(255, 255, 255, 0.13);
+  color: var(--text);
+}
+.stop {
+  background: rgba(255, 69, 58, 0.2);
+  color: #ff6a61;
+}
+@media (max-height: 900px), (max-width: 480px) {
+  .dial {
+    width: 36vh;
+    max-width: 78vw;
+  }
+  .readout .value {
+    font-size: 68px;
+  }
+  .readout .value.word {
+    font-size: 44px;
+  }
+  .grab {
+    height: 72px;
+  }
+  .param {
+    height: 92px;
+  }
+  .param .v {
+    font-size: 25px;
+  }
+  .params,
+  .options {
+    padding: 0 18px;
+  }
+  .actions {
+    padding: 12px 18px 18px;
+  }
+  .actions button {
+    height: 68px;
+    font-size: 21px;
+  }
+}
+
+/* A request from elsewhere: materialises over everything, the decision is made here */
+.sheet.confirm {
+  top: auto;
+  padding: 36px 0 0;
+  text-align: center;
+}
+.confirm-icon {
+  width: 76px;
+  height: 76px;
+  margin: 0 auto 18px;
+  padding: 20px;
+  border-radius: 24px;
+  background: rgba(255, 159, 10, 0.18);
+  color: var(--heat);
+}
+.confirm-what {
+  margin: 14px 28px 0;
+  font-size: 34px;
+  font-weight: 600;
+  letter-spacing: -0.02em;
+  font-variant-numeric: tabular-nums;
+}
+.confirm-note {
+  margin: 10px 28px 22px;
+  color: var(--muted);
+  font-size: 18px;
+}
+.countdown {
+  height: 4px;
+  margin: 0 28px;
+  overflow: hidden;
+  border-radius: 2px;
+  background: rgba(255, 255, 255, 0.1);
+}
+.countdown i {
+  display: block;
+  height: 100%;
+  background: var(--muted);
+  transform-origin: 0 50%;
+}
+
+.toast {
+  position: absolute;
+  top: 14px;
+  right: 20px;
+  left: 20px;
+  display: block;
+  padding: 16px 20px;
+  border-radius: 26px;
+  background: #2c2c2e;
+  box-shadow:
+    0 14px 44px rgba(0, 0, 0, 0.6),
+    inset 0 1px 0 rgba(255, 255, 255, 0.12);
+  color: var(--text);
+  font-size: 18px;
+  font-weight: 400;
+  line-height: 1.3;
+  text-align: left;
+  opacity: 0;
+  pointer-events: none;
+  transform: translateY(-16px) scale(0.96);
+  transition:
+    opacity 0.25s ease,
+    transform 0.35s cubic-bezier(0.2, 0.9, 0.3, 1);
+}
+.toast.show {
+  opacity: 1;
+  pointer-events: auto;
+  transform: none;
+}
+.toast strong {
+  display: block;
+  color: var(--muted);
+  font-size: 14px;
+  font-weight: 600;
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .dial.locking .arc {
+    animation: none;
+  }
+}

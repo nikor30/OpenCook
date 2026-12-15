@@ -1,19 +1,19 @@
 #!/usr/bin/env python3
 """Take the README screenshots of the web UI with Playwright.
 
-    docker run --rm --network host -v "$PWD:/work" -w /work \
-        mcr.microsoft.com/playwright/python:v1.63.0-noble \
-        python tools/screenshots.py --url http://192.168.10.232:8080
+    python tools/demo.py &                       # simulator + pretend Home Assistant on :8090
+    python tools/screenshots.py --remote http://<LAN address of this machine>:8090
 
-Live state comes from the running core. The token hint is replaced so no part of the real token
-ends up in the repo, and the statistics use demo data (marked as such in the README) until enough
-real history exists.
+Everything shown is demo data: simulated cooker, invented Home Assistant entities and statistics.
+`--url` must be an address the demo treats as the cooker's own screen (127.0.0.1); `--remote` is
+any other address of the same server, used to send the request that the confirm sheet shows.
 """
 
 from __future__ import annotations
 
 import argparse
 import json
+import urllib.request
 from datetime import UTC, datetime, timedelta
 from pathlib import Path
 from typing import Any
@@ -21,16 +21,6 @@ from typing import Any
 from playwright.sync_api import Page, Route, sync_playwright
 
 OUT = Path("docs/screenshots")
-
-
-def fake_settings(show_debug: bool) -> dict[str, Any]:
-    return {
-        "ip": "192.168.10.159",
-        "token_set": True,
-        "token_hint": "…a1b2",
-        "show_debug": show_debug,
-        "configured": True,
-    }
 
 
 def demo_stats() -> dict[str, Any]:
@@ -117,50 +107,62 @@ def shot(page: Page, name: str, full_page: bool = True) -> None:
     print("wrote", OUT / name)
 
 
+def set_value(page: Page, param: str, index: int) -> None:
+    page.evaluate(
+        "([id, v]) => { const e = document.getElementById(id); e.value = v;"
+        " e.dispatchEvent(new Event('input', { bubbles: true })); }",
+        [f"p-{param}", index],
+    )
+
+
 def main() -> None:
     parser = argparse.ArgumentParser(description=__doc__.splitlines()[0])
-    parser.add_argument("--url", default="http://127.0.0.1:8080")
+    parser.add_argument("--url", default="http://127.0.0.1:8090")
+    parser.add_argument("--remote", help="second address of the server, for the confirm sheet")
     args = parser.parse_args()
     OUT.mkdir(parents=True, exist_ok=True)
 
+    def post(base: str, path: str, body: dict[str, Any] | None = None) -> None:
+        request = urllib.request.Request(  # noqa: S310 - local demo server
+            f"{base}/api/control{path}",
+            data=json.dumps(body or {}).encode(),
+            headers={"Content-Type": "application/json"},
+        )
+        urllib.request.urlopen(request).close()  # noqa: S310
+
     with sync_playwright() as p:
         browser = p.chromium.launch()
-        for scheme in ("light", "dark"):
-            context = browser.new_context(
-                viewport={"width": 760, "height": 900},
-                device_scale_factor=2,
-                color_scheme=scheme,
-                locale="de-DE",
-                timezone_id="Europe/Berlin",
-            )
-            page = context.new_page()
-            page.route("**/api/settings", fulfill_json(fake_settings(show_debug=False)))
-            page.route("**/api/stats", fulfill_json(demo_stats()))
+        look = {"device_scale_factor": 2, "locale": "de-DE", "timezone_id": "Europe/Berlin"}
+        page = browser.new_context(viewport={"width": 800, "height": 1280}, **look).new_page()
+        page.route("**/api/stats", fulfill_json(demo_stats()))
 
-            page.goto(f"{args.url}/")
-            shot(page, f"live-{scheme}.png")
-            page.goto(f"{args.url}/stats")
-            shot(page, f"stats-{scheme}.png")
-            page.goto(f"{args.url}/settings")
-            shot(page, f"settings-{scheme}.png")
-
-            page.unroute("**/api/settings")
-            page.route("**/api/settings", fulfill_json(fake_settings(show_debug=True)))
-            page.goto(f"{args.url}/")
-            shot(page, f"live-debug-{scheme}.png")
-            context.close()
-
-        phone = browser.new_context(
-            viewport={"width": 390, "height": 844},
-            device_scale_factor=2,
-            color_scheme="light",
-            locale="de-DE",
-            timezone_id="Europe/Berlin",
-        )
-        page = phone.new_page()
-        page.route("**/api/settings", fulfill_json(fake_settings(show_debug=False)))
+        post(args.url, "/stop")
         page.goto(f"{args.url}/")
-        shot(page, "live-phone.png", full_page=False)
+        shot(page, "panel-home.png", full_page=False)
+        if args.remote:
+            job = {"duration_s": 720, "temp_c": 100, "speed_level": 2, "name": "Nudelwasser"}
+            post(args.remote, "/start", {**job, "source": "Home Assistant"})
+            shot(page, "panel-confirm.png", full_page=False)
+            page.click("#confirm-no")
+
+        page.click("#open-cook")
+        page.wait_for_timeout(800)
+        set_value(page, "temp", 8)
+        set_value(page, "speed", 4)
+        set_value(page, "time", 14)  # last, so the dial shows the remaining time
+        page.click("#actions .go")
+        page.wait_for_timeout(9000)  # lid lock, then let it warm up a little
+        shot(page, "panel-cook.png", full_page=False)
+        post(args.url, "/stop")
+
+        page.goto(f"{args.url}/stats")
+        shot(page, "stats.png")
+        page.goto(f"{args.url}/settings")
+        shot(page, "settings.png")
+
+        phone = browser.new_context(viewport={"width": 390, "height": 844}, **look).new_page()
+        phone.goto(f"{args.url}/")
+        shot(phone, "panel-phone.png", full_page=False)
         browser.close()
 
 

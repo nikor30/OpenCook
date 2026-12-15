@@ -11,8 +11,10 @@ import socket
 import threading
 
 from opencook.drivers.c3os_serial.protocol import (
+    CookProfile,
     CRCError,
     MethodCode,
+    _decode_duration,
     decode_frame,
     encode_frame,
 )
@@ -23,7 +25,12 @@ _HEADER_LEN = 5
 class C3osSimulator:
     """Startet auf einem freien Port (``port`` nach ``start()``). Als Context-Manager nutzbar."""
 
-    def __init__(self) -> None:
+    def __init__(self, *, live: bool = False) -> None:
+        # live: Läufe schreiten in Echtzeit fort (Dauer, Temperatur, Drehzahl, „finish“) – für
+        # Demo und E2E. Ohne live bleibt der Status statisch, wie ihn die Tests setzen.
+        self._live = live
+        self._run: dict[str, float] = {}
+        self._temp = 22.0
         self.status = bytearray(24)
         self.status[0] = 0  # standby
         self._srv: socket.socket | None = None
@@ -60,6 +67,8 @@ class C3osSimulator:
         self._srv.settimeout(0.2)
         self._thread = threading.Thread(target=self._accept_loop, daemon=True)
         self._thread.start()
+        if self._live:
+            threading.Thread(target=self._tick_loop, daemon=True).start()
 
     def stop(self) -> None:
         self._stop.set()
@@ -75,6 +84,39 @@ class C3osSimulator:
 
     def __exit__(self, *exc: object) -> None:
         self.stop()
+
+    # -- Live-Modus --------------------------------------------------------
+    def _begin(self, data: bytes) -> None:
+        profile = CookProfile.from_bytes(data)
+        self._run = {
+            "duration": profile.get_phase_duration(0),
+            "temp": profile.get_phase_temp(0),
+            "speed": profile.get_phase_speed(0),
+            "elapsed": 0.0,
+        }
+
+    def _tick_loop(self) -> None:
+        while not self._stop.wait(0.25):
+            self._tick(0.25)
+
+    def _tick(self, dt: float) -> None:
+        run, code = self._run, self.status[0]
+        target = run.get("temp", 0) if code == 1 else 0
+        if code == 1:
+            run["elapsed"] += dt
+            self.status[16:20] = int(run["elapsed"]).to_bytes(4, "little")
+            speed = run["speed"]
+            self.status[6] = 0 if not speed else (2 if speed < 0 else 1)
+            self.set_motor_rpm(round(abs(speed) ** 2 * 1.05) if speed else 0)  # ~10 000 bei roh 100
+            if run["elapsed"] >= run["duration"]:
+                self.set_status_code(11)
+        if code != 1:
+            self.status[6] = 0
+            self.set_motor_rpm(0)
+        heating = target > self._temp
+        self.status[3] = 120 if heating else 0
+        self._temp += 1.2 * dt if heating else (-0.05 * dt if self._temp > 22 else 0)
+        self.set_raw_temp(int(self._temp))
 
     # -- Server-Innenleben -------------------------------------------------
     def _accept_loop(self) -> None:
@@ -135,6 +177,8 @@ class C3osSimulator:
             return self._ack(index)
         if method == MethodCode.START_COOK_SET:
             self.set_status_code(1)  # cooking
+            if self._live:
+                self._begin(data)
             return self._ack(index)
         if method in (MethodCode.PROCEED_COOK_SET, MethodCode.STOP_COOK_STRONG_SET):
             self.set_status_code(1)
@@ -147,9 +191,18 @@ class C3osSimulator:
             MethodCode.RUN_COOK_SPEED_SET,
             MethodCode.RUN_COOK_DURATION_SET,
         ):
+            if self._run and method == MethodCode.RUN_COOK_TEMP_SET:
+                self._run["temp"] = data[0]
+            elif self._run and method == MethodCode.RUN_COOK_SPEED_SET:
+                self._run["speed"] = -data[1] if data[0] == 2 else data[1]
+            elif self._run:
+                self._run.update(duration=_decode_duration(data[0], data[1]), elapsed=0.0)
             return self._ack(index)
         if method in (MethodCode.PAUSE_COOK_SET, MethodCode.STOP_COOK_SET):
             self.set_status_code(3 if method == MethodCode.PAUSE_COOK_SET else 0)
+            if method == MethodCode.STOP_COOK_SET:
+                self._run = {}
+                self.status[16:20] = bytes(4)
             return self._ack(index)
         return encode_frame(MethodCode.FAIL, b"", index, crc_little=True)
 

@@ -1,5 +1,5 @@
-"""Status API and web view. The cooker is only ever read; writable is only local data
-(configuration, recipes, the cook-mode run). Start with:
+"""API and web UI. With a serial bridge configured the cooker can be controlled locally
+(`opencook.api.control` holds the presence rule); over miIO alone it is only read. Start with:
 
 uvicorn --factory opencook.api.app:create_app --host 0.0.0.0 --port 8080
 """
@@ -16,14 +16,18 @@ from datetime import UTC, datetime, timedelta
 from pathlib import Path
 from zoneinfo import ZoneInfo
 
-from fastapi import FastAPI
+import httpx
+from fastapi import FastAPI, Request
 from fastapi.responses import FileResponse
 from fastapi.staticfiles import StaticFiles
 from pydantic import BaseModel
 
+from opencook.api import control as control_api
+from opencook.api import home as home_api
 from opencook.api.cooking import CookController, make_router
 from opencook.db import make_engine
-from opencook.drivers.base import CookerReader, CookerState
+from opencook.drivers.base import CookerControl, CookerReader, CookerState
+from opencook.ha.client import HomeAssistant
 from opencook.history import HistoryStore, SessionTracker, Stats
 from opencook.recipes.store import RecipeStore
 from opencook.settings import DeviceSettings, SettingsStore, SettingsUpdate, SettingsView
@@ -49,6 +53,19 @@ def xiaomi_reader(settings: DeviceSettings) -> CookerReader:
     return XiaomiC3osReader(settings.ip, settings.token)
 
 
+def default_reader(settings: DeviceSettings) -> CookerReader:
+    """The app on the cooker (state), else the serial bridge (state and control), else miIO."""
+    if url := settings.app_url:
+        from opencook.drivers.app import AppReader
+
+        return AppReader(url)
+    if address := settings.serial_address:
+        from opencook.drivers.c3os_serial.cooker import SerialCooker
+
+        return SerialCooker(*address)
+    return xiaomi_reader(settings)
+
+
 class StatePoller:
     def __init__(
         self,
@@ -68,8 +85,16 @@ class StatePoller:
         self.listeners: list[Callable[[CookerState], None]] = []
         self.history_view: Callable[[CookerState], CookerState] = lambda state: state
 
+    @property
+    def reader(self) -> CookerReader:
+        return self._reader
+
     def set_reader(self, reader: CookerReader) -> None:
         self._reader = reader
+        self._wake.set()
+
+    def poke(self) -> None:
+        """Poll right away, e.g. after a command changed the device."""
         self._wake.set()
 
     async def poll_once(self) -> CookerState:
@@ -109,10 +134,12 @@ class SettingsResult(BaseModel):
 
 def create_app(
     *,
-    reader_factory: ReaderFactory = xiaomi_reader,
+    reader_factory: ReaderFactory = default_reader,
     store: HistoryStore | None = None,
     recipes: RecipeStore | None = None,
     settings_store: SettingsStore | None = None,
+    ha_transport: httpx.AsyncBaseTransport | None = None,
+    panel_hosts: set[str] | None = None,
 ) -> FastAPI:
     if store is None or recipes is None:
         db_path = os.environ.get("OC_DB_PATH")
@@ -134,6 +161,19 @@ def create_app(
     cook = CookController(recipes)
     poller.listeners.append(cook.on_state)
     poller.history_view = cook.history_name
+    ha = HomeAssistant(ha_transport)
+    # Besides the cooker itself, hosts that count as its screen (e.g. 127.0.0.1 for development).
+    env_panels = os.environ.get("OC_PANEL_HOSTS", "").split(",")
+    extra_panels = (
+        {h.strip() for h in env_panels if h.strip()} if panel_hosts is None else panel_hosts
+    )
+
+    def is_panel(request: Request) -> bool:
+        host = request.client.host if request.client else ""
+        return bool(host) and host in {settings_store.load().ip, *extra_panels}
+
+    def control() -> CookerControl | None:
+        return poller.reader if isinstance(poller.reader, CookerControl) else None
 
     @asynccontextmanager
     async def lifespan(_: FastAPI) -> AsyncIterator[None]:
@@ -144,10 +184,13 @@ def create_app(
             task.cancel()
             with contextlib.suppress(asyncio.CancelledError):
                 await task
+            await ha.close()
 
     app = FastAPI(title="OpenCook", lifespan=lifespan)
     app.mount("/static", StaticFiles(directory=STATIC_DIR), name="static")
     app.include_router(make_router(recipes, cook))
+    app.include_router(control_api.make_router(control, is_panel, poller.poke))
+    app.include_router(home_api.make_router(ha, settings_store.load, is_panel))
 
     @app.get("/api/state")
     async def get_state() -> CookerState:
@@ -179,7 +222,8 @@ def create_app(
         return {"status": "ok"}
 
     pages = {
-        "/": "index.html",
+        "/": "panel.html",
+        "/live": "index.html",  # the plain status page with the debug values
         "/recipes": "recipes.html",
         "/recipes/edit": "recipe-edit.html",
         "/cook": "cook.html",
