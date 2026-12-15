@@ -425,7 +425,7 @@
       let wakeLock = null;
       async function keepAwake() {
         try {
-          wakeLock = await navigator.wakeLock?.request("screen");
+          wakeLock = navigator.wakeLock ? await navigator.wakeLock.request("screen") : undefined;
         } catch {}
       }
       document.addEventListener("visibilitychange", () => {

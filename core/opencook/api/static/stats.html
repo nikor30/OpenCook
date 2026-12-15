@@ -242,7 +242,7 @@
                   cell(dateTime(x.started_at)),
                   cell(x.name),
                   cell(duration(x.cooking_s), "num"),
-                  cell(OUTCOME[x.outcome] ?? x.outcome),
+                  cell(x.outcome in OUTCOME ? OUTCOME[x.outcome] : x.outcome),
                 ]),
               )
             : [emptyRow(4, "–")]),

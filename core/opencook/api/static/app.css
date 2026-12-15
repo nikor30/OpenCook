@@ -195,9 +195,17 @@ input[type="password"] {
 }
 input:focus-visible,
 button:focus-visible,
+select:focus-visible,
+textarea:focus-visible,
+a:focus-visible,
 .tab:focus-visible {
   outline: 2px solid var(--accent);
   outline-offset: 2px;
+}
+/* Drehknopf-Einstellmodus: Drehen ändert den Wert statt den Fokus */
+[data-knob-adjust] {
+  outline: 3px dashed var(--accent);
+  outline-offset: 3px;
 }
 button {
   font: inherit;

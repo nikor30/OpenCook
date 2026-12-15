@@ -121,3 +121,10 @@ python tools/prop_logger.py            # Properties live mitloggen (ENV: OC_DEVI
   gefixt, echtes Frame als Regressionstest. Live-Zugriff per `adb exec-out` + toybox (dd/cat/base64/timeout);
   der MCU sendet NICHTS unsolicited, antwortet nur auf Anfragen. Persistente `nc`-TCP-Brücke überlebt die
   adb-shell-Session nicht → für SerialTransport-Live-Test noch offene Brücke.
+- 2026-12-15: Drehknopf = eigenes Input-Device `/dev/input/event3` „EncodeKey“ (nicht MCU/ttyS2): KEY_F3 rechts,
+  KEY_F4 links, KEY_F5 drücken, KEY_WAKEUP. Web-UI bedient ihn in `nav.js` (Fokus/Klick/Einstellmodus für
+  Zahlenfelder, respektiert min/max/step). Test: `core/tests/test_knob_nav.py` (Playwright, skippt ohne Browser).
+- 2026-12-15: OpenCook auf Bimbis Display: `am start -n org.chromium.webview_shell/.WebViewBrowserActivity -a
+  android.intent.action.VIEW -d http://<core>:8080/` (kein anderer Browser). WebView ist **Chrome 74** → kein `?.`/`??`
+  im Static-JS (Test `test_static_compat.py`); nach JS-Änderung `pm clear org.chromium.webview_shell` (Cache). Panel
+  zeigte trotz korrekter Komposition weiter den Factory-Screen, bis Display aus/an (`input keyevent KEYCODE_SLEEP/WAKEUP`).

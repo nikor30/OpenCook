@@ -165,8 +165,8 @@
         });
         const data = await r.json();
         if (!r.ok) {
-          const messages = (data.detail ?? []).map((d) =>
-            String(d.msg ?? d).replace(/^Value error, /, ""),
+          const messages = (data.detail || []).map((d) =>
+            String(d.msg != null ? d.msg : d).replace(/^Value error, /, ""),
           );
           throw new Error(messages.join(" ") || "Speichern fehlgeschlagen.");
         }

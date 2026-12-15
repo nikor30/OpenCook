@@ -121,3 +121,17 @@ Präsenzbestätigung vor Heiz-/Messerschritten. Der MCU meldet Fehler (Byte 11) 
 - Exakte Payloads der `RUN_COOK_*`-Setter und `CLEAR_WEIGHT_SET` (Tara).
 - Speed-Einheit/Max (Q4) am Gerät kalibrieren.
 - Waage-Tara + manuellen Start am Gerät gegen den Simulator verifizieren.
+
+## Drehknopf (nicht über ttyS2)
+Der Drehknopf ist ein eigenes Kernel-Eingabegerät, unabhängig vom MCU: `/dev/input/event3` „EncodeKey"
+(am Gerät per `getevent -pl` belegt, 2026-12-15). Android liefert normale Tasten:
+
+| Kernel | Android-Keycode | Bedeutung (laut `KnobManager` der App) |
+|--------|-----------------|----------------------------------------|
+| `KEY_F3` | 133 `KEYCODE_F3` | rechts drehen |
+| `KEY_F4` | 134 `KEYCODE_F4` | links drehen |
+| `KEY_F5` | 135 `KEYCODE_F5` | drücken (lang halten = Long-Press) |
+| `KEY_WAKEUP` | – | weckt das Display |
+
+In einer WebView kommen sie als `keydown` mit `key = "F3"/"F4"/"F5"` an. OpenCook behandelt sie in
+`core/opencook/api/static/nav.js` (Fokus bewegen / aktivieren / Einstellmodus für Zahlenfelder).

@@ -25,9 +25,52 @@
   nav.setAttribute("aria-label", "Bereiche");
   nav.innerHTML = TABS.map(
     (t) =>
-      `<a class="tab" href="${t.href}"${location.pathname === t.href || (t.also ?? []).includes(location.pathname) ? ' aria-current="page"' : ""}>` +
+      `<a class="tab" href="${t.href}"${location.pathname === t.href || (t.also || []).includes(location.pathname) ? ' aria-current="page"' : ""}>` +
       `<svg viewBox="0 0 24 24" aria-hidden="true" fill="none" stroke="currentColor" stroke-width="2" ` +
       `stroke-linecap="round" stroke-linejoin="round">${ICONS[t.icon]}</svg>` +
       `<span>${t.label}</span></a>`,
   ).join("");
+})();
+
+// Drehknopf des Geräts (Kernel-Device "EncodeKey"): kommt als Taste F3 = rechts, F4 = links,
+// F5 = drücken. Drehen bewegt den Fokus; Drücken aktiviert. Auf Zahl/Schieberegler schaltet Drücken
+// in den Einstellmodus, in dem Drehen den Wert ändert (z. B. Temperatur), erneutes Drücken verlässt ihn.
+(() => {
+  const FOCUSABLE =
+    'a[href],button:not([disabled]),input:not([disabled]):not([type="hidden"]),select:not([disabled]),textarea:not([disabled]),[tabindex]:not([tabindex="-1"])';
+  const ADJUSTABLE = 'input[type="number"],input[type="range"]';
+  const fire = (el, type) => el.dispatchEvent(new Event(type, { bubbles: true }));
+
+  document.addEventListener("keydown", (e) => {
+    const step = { F3: 1, F4: -1 }[e.key];
+    if (!step && e.key !== "F5") return;
+    e.preventDefault(); // F5 würde sonst im Browser neu laden
+    if (e.repeat) return; // Halten nicht als Mehrfachdruck werten
+    const el = document.activeElement;
+
+    if (e.key === "F5") {
+      if (el && el.matches(ADJUSTABLE)) {
+        el.toggleAttribute("data-knob-adjust");
+        if (!el.hasAttribute("data-knob-adjust")) fire(el, "change");
+      } else if (el && el !== document.body) {
+        el.click();
+      }
+      return;
+    }
+
+    if (el && el.hasAttribute("data-knob-adjust")) {
+      step > 0 ? el.stepUp() : el.stepDown();
+      fire(el, "input");
+      return;
+    }
+
+    const items = [...document.querySelectorAll(FOCUSABLE)].filter((x) => x.offsetParent !== null);
+    if (!items.length) return;
+    const i = items.indexOf(el);
+    const next = i < 0 ? (step > 0 ? 0 : items.length - 1) : (i + step + items.length) % items.length;
+    items[next].focus();
+  });
+
+  // Fokus verlassen beendet den Einstellmodus (z. B. nach Touch woanders).
+  document.addEventListener("focusout", (e) => e.target.removeAttribute && e.target.removeAttribute("data-knob-adjust"));
 })();

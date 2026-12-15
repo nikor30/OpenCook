@@ -38,3 +38,10 @@ test-results/
 .vscode/*
 !.vscode/extensions.json
 .DS_Store
+.tools/
+.venv-miio/
+# device/: track README + scripts (no secrets); ignore the heavy/secret payload dirs
+device/backup/
+device/apks/
+device/tools/
+.run-data/
