@@ -12,7 +12,7 @@ Fahrplan & Phasen: **KICKSTART.md**. Protokollwissen: **docs/protocol/xiaomi-c3o
 - Offene Kernfragen GELÖST über die ttyS2-Protokollanalyse (docs/protocol/c3os-serial-ttyS2.md):
   Q1 = lokaler Start ist START_COOK_SET 0x80 + CookProfile-Blob (nicht der miIO-recipe-command);
   Q3 Rückwärtslauf = Phase speed type 2; Q7 Live-Gewicht = STATUS_DATA 0x21 Bytes 14–15 (g).
-  Q4 gelöst (2026-12-15 live): Speed-Byte = Geräte-Stufe ×10 (max 100). Live belegt: Rückwärts, Heizen 40 °C, Pause/Fortsetzen, Live-Stufe/-Dauer, Stufe 10 (~10 000 U/min), Turbo, Topf-/Deckelsperre. Mehrphasen und 100/120 °C mit Wasser live belegt. Offen: Warmhalten, >100 °C trocken.
+  Q4 gelöst (2026-12-15 live): Speed-Byte = Geräte-Stufe ×10 (max 100). Live belegt: Rückwärts, Heizen 40 °C, Pause/Fortsetzen, Live-Stufe/-Dauer, Stufe 10 (~10 000 U/min), Turbo, Topf-/Deckelsperre. Mehrphasen und 100/120 °C mit Wasser live belegt. Warmhalten live belegt (meldet status 1, nicht 2). Offen: >100 °C trocken, speed types 3/5.
 
 ## Harte Regeln
 - Niemals Tokens, `ssecurity`, Cloud-Credentials, Pcaps, APKs, JS-Bundles, Firmware oder Xiaomi/Cookidoo-Inhalte
@@ -141,3 +141,5 @@ python tools/prop_logger.py            # Properties live mitloggen (ENV: OC_DEVI
 - 2026-12-15: Live-Session 3: Mit Wasser zeigt Bimbi beim Kochen max. 95–100 °C; Ziel 120 °C = Dauerheizen
   (Wasser verdampft → Gewicht als Wasserwächter). Mehrphasen-Programm läuft autonom durch (`phase` zählt, danach
   `finish` bis STOP). Status-Byte 6 = Motorrichtung (1 vor, 2 rück). `pgrep -f` in `adb shell` trifft die eigene Shell.
+- 2026-12-15: Warmhalten = Profil mit Header-Byte 7 = 0x01, eine Phase 60–80 °C ohne Motor (`start_keep_warm`).
+  Live: hält 70 °C mit seltenen Heizpulsen, Status bleibt aber 1 `cooking`. Projekt-venv: `.venv/bin/python -m pytest`.
