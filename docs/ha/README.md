@@ -1,7 +1,13 @@
 # Home Assistant
 
 Die Integration `custom_components/opencook` zeigt den Live-Zustand des Kochroboters in Home
-Assistant an. Sie fragt nur den OpenCook-Core ab (`docker compose up -d`, Port 8080), nie das Gerät.
+Assistant an und steuert ihn. Sie spricht nur mit dem OpenCook-Core (`docker compose up -d`,
+Port 8080), nie mit dem Gerät. Umgekehrt zeigt der Standby-Bildschirm des Geräts ausgewählte
+Home-Assistant-Entitäten ([unten](#home-assistant-auf-dem-standby-bildschirm)).
+
+Läuft auf dem Gerät die native App (`android/`), kann die Integration auch direkt auf das Gerät
+zeigen (dessen IP, Port `8080`): die App bietet dieselbe API. Starts warten dann immer auf die
+Bestätigung am Bildschirm.
 
 ## Installation
 
@@ -18,15 +24,59 @@ Danach: Einstellungen → Geräte & Dienste → Integration hinzufügen → **Op
 
 | Entität | Typ | Inhalt |
 | --- | --- | --- |
-| Status | Sensor (Enum) | Bereit, Kocht, Pausiert, Schläft, Fehler, Fertig, Nicht erreichbar |
+| Status | Sensor (Enum) | Bereit, Kocht, Pausiert, Schläft, Fehler, Verriegelt den Deckel, Turbo, Fertig, Nicht erreichbar |
 | Restzeit | Sensor (Dauer) | Restzeit des laufenden Schritts |
 | Fertig um | Sensor (Zeitstempel) | Restzeit + Zeitpunkt der letzten Abfrage; nur während Kochen/Pause |
 | Rezept | Sensor | Rezepttitel bzw. `Handbuch` für manuelle Läufe |
 | Läuft | Binärsensor | an bei Kochen oder Pause |
+| Temperatur, Gewicht, Drehzahl | Sensoren | Topftemperatur, Waage (g), Messer (U/min) – nur mit serieller Brücke |
+| Wartet auf Bestätigung | Binärsensor | an, solange ein Start aus der Ferne am Gerät bestätigt werden muss |
+| Stopp, Pause, Fortsetzen, Waage auf null | Knöpfe | nur mit serieller Brücke verfügbar |
 | Rezept-ID, Modus, Fehlercode, Online | Diagnose | |
 
 „Nicht erreichbar“ heißt: Das Gerät ist im Standby aus dem WLAN gegangen. Die Entitäten werden nur
 dann „nicht verfügbar“, wenn der OpenCook-Core selbst nicht antwortet.
+
+## Steuern
+
+Voraussetzung: im Core ist unter Einstellungen → Gerät die serielle Brücke eingetragen.
+
+| Dienst | Felder | Wirkung |
+| --- | --- | --- |
+| `opencook.start` | `duration` (Pflicht), `temperature` (35–150 °C), `speed` (0,5–10), `reverse`, `mode` (`manual`, `keep_warm`, `knead`), `name` | Kochauftrag |
+| `opencook.adjust` | `duration` (neue Restzeit), `temperature`, `speed`, `reverse` | laufenden Auftrag ändern |
+| `opencook.show_message` | `message` (Pflicht), `title`, `duration` (3–600 s) | Nachricht auf dem Bildschirm des Geräts |
+
+**Präsenzregel:** Ein Start, Fortsetzen oder Höherstellen aus Home Assistant ist eine *Anfrage*.
+Das Gerät zeigt sie 120 s lang an und führt sie erst aus, wenn jemand am Bildschirm „Starten“
+drückt. Solange ist „Wartet auf Bestätigung“ an; die Dienste antworten mit `pending: true`.
+Stopp, Pause, Waage auf null und Herunterstellen wirken sofort. Grenzen wie „über 80 °C höchstens
+Stufe 3“ prüft der Core und lehnt den Dienstaufruf mit einer Fehlermeldung ab.
+
+```yaml
+script:
+  nudelwasser:
+    alias: Nudelwasser aufsetzen
+    sequence:
+      - action: opencook.start
+        data:
+          name: Nudelwasser
+          duration: "00:12:00"
+          temperature: 100
+          speed: 1
+      - action: notify.notify
+        data:
+          message: "Bitte am Kochroboter bestätigen (Deckel zu?)."
+```
+
+## Home Assistant auf dem Standby-Bildschirm
+
+Im Core unter Einstellungen → Home Assistant die Adresse und ein langlebiges Zugangstoken
+eintragen (HA: Profil → Sicherheit), dann bis zu 18 Entitäten als Kacheln wählen. Das Token bleibt
+im Core und wird nie an den Browser gegeben. Eine `weather`-Entität erscheint oben rechts statt
+als Kachel. Antippen schaltet Licht, Schalter, Ventilator und `input_boolean` um, startet Szenen,
+Skripte und Knöpfe, fährt Rollläden und pausiert die Wiedergabe. Schlösser, Alarmanlagen, Sensoren,
+Kalender und Personen werden nur angezeigt.
 
 ## Beispiel-Automation
 
@@ -41,4 +91,20 @@ automation:
       - action: notify.notify
         data:
           message: "{{ states('sensor.cooking_robot_recipe') }} ist fertig."
+```
+
+Nachricht aufs Gerät, wenn die Waschmaschine fertig ist:
+
+```yaml
+automation:
+  - alias: Waschmaschine fertig am Kochroboter anzeigen
+    triggers:
+      - trigger: state
+        entity_id: binary_sensor.waschmaschine
+        to: "off"
+    actions:
+      - action: opencook.show_message
+        data:
+          title: Waschmaschine
+          message: Die Wäsche ist fertig.
 ```

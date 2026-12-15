@@ -27,6 +27,8 @@
           "paused": "Pausiert",
           "sleep": "Schläft",
           "error": "Fehler",
+          "locking": "Verriegelt den Deckel",
+          "turbo": "Turbo",
           "complete": "Fertig",
           "offline": "Nicht erreichbar"
         }
@@ -48,6 +50,15 @@
       },
       "fault": {
         "name": "Fehlercode"
+      },
+      "temperature": {
+        "name": "Temperatur"
+      },
+      "weight": {
+        "name": "Gewicht"
+      },
+      "motor_speed": {
+        "name": "Drehzahl"
       }
     },
     "binary_sensor": {
@@ -56,6 +67,104 @@
       },
       "running": {
         "name": "Läuft"
+      },
+      "confirmation_pending": {
+        "name": "Wartet auf Bestätigung"
+      }
+    },
+    "button": {
+      "stop": {
+        "name": "Stopp"
+      },
+      "pause": {
+        "name": "Pause"
+      },
+      "resume": {
+        "name": "Fortsetzen"
+      },
+      "tare": {
+        "name": "Waage auf null"
+      }
+    }
+  },
+  "selector": {
+    "mode": {
+      "options": {
+        "manual": "Manuell",
+        "keep_warm": "Warmhalten",
+        "knead": "Kneten"
+      }
+    }
+  },
+  "services": {
+    "start": {
+      "name": "Kochen starten",
+      "description": "Schickt einen Kochauftrag an den Kochroboter. Er startet, sobald ihn jemand am Bildschirm des Geräts bestätigt.",
+      "fields": {
+        "duration": {
+          "name": "Dauer",
+          "description": "Wie lange das Gerät läuft."
+        },
+        "mode": {
+          "name": "Modus",
+          "description": "Manuell, Warmhalten (60–80 °C) oder Kneten."
+        },
+        "temperature": {
+          "name": "Temperatur",
+          "description": "Zieltemperatur, 35–150 °C. Leer: nicht heizen."
+        },
+        "speed": {
+          "name": "Stufe",
+          "description": "Stufe des Geräts, 0,5–10. Leer: Messer aus. Über 80 °C höchstens 3."
+        },
+        "reverse": {
+          "name": "Linkslauf",
+          "description": "Messer rückwärts drehen."
+        },
+        "name": {
+          "name": "Name",
+          "description": "Steht am Gerät und in der Statistik."
+        }
+      }
+    },
+    "adjust": {
+      "name": "Laufenden Auftrag ändern",
+      "description": "Ändert Zeit, Temperatur oder Stufe während des Kochens. Höherstellen wartet auf die Bestätigung am Gerät.",
+      "fields": {
+        "duration": {
+          "name": "Restzeit",
+          "description": "Neue Restzeit ab jetzt."
+        },
+        "temperature": {
+          "name": "Temperatur",
+          "description": "Neue Zieltemperatur; 0 schaltet die Heizung aus."
+        },
+        "speed": {
+          "name": "Stufe",
+          "description": "Neue Stufe; 0 hält das Messer an."
+        },
+        "reverse": {
+          "name": "Linkslauf",
+          "description": "Messer rückwärts drehen."
+        }
+      }
+    },
+    "show_message": {
+      "name": "Nachricht anzeigen",
+      "description": "Zeigt eine kurze Nachricht auf dem Bildschirm des Geräts.",
+      "fields": {
+        "message": {
+          "name": "Nachricht",
+          "description": "Der Text."
+        },
+        "title": {
+          "name": "Titel",
+          "description": "Kleine Zeile über dem Text."
+        },
+        "duration": {
+          "name": "Dauer",
+          "description": "Sekunden, bis sie verschwindet."
+        }
       }
     }
   }

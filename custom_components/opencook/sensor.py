@@ -11,8 +11,15 @@ from homeassistant.components.sensor import (
     SensorDeviceClass,
     SensorEntity,
     SensorEntityDescription,
+    SensorStateClass,
 )
-from homeassistant.const import EntityCategory, UnitOfTime
+from homeassistant.const import (
+    REVOLUTIONS_PER_MINUTE,
+    EntityCategory,
+    UnitOfMass,
+    UnitOfTemperature,
+    UnitOfTime,
+)
 from homeassistant.core import HomeAssistant
 from homeassistant.helpers.entity_platform import AddConfigEntryEntitiesCallback
 from homeassistant.util import dt as dt_util
@@ -41,6 +48,15 @@ def _finishes_at(data: dict[str, Any]) -> datetime | None:
     if _status(data) not in RUNNING_STATUSES or not remaining or updated_at is None:
         return None
     return updated_at + timedelta(seconds=remaining)
+
+
+def _raw(key: str) -> Callable[[dict[str, Any]], StateValue]:
+    """A live value of the serial driver (weight, temperature, motor); unknown over miIO."""
+
+    def value(data: dict[str, Any]) -> StateValue:
+        return (data.get("raw") or {}).get(key) if data.get("reachable") else None
+
+    return value
 
 
 def _mode(data: dict[str, Any]) -> str | None:
@@ -72,6 +88,26 @@ SENSORS: tuple[OpenCookSensorDescription, ...] = (
         key="finishes_at",
         device_class=SensorDeviceClass.TIMESTAMP,
         value_fn=_finishes_at,
+    ),
+    OpenCookSensorDescription(
+        key="temperature",
+        device_class=SensorDeviceClass.TEMPERATURE,
+        native_unit_of_measurement=UnitOfTemperature.CELSIUS,
+        state_class=SensorStateClass.MEASUREMENT,
+        value_fn=_raw("temp_c"),
+    ),
+    OpenCookSensorDescription(
+        key="weight",
+        device_class=SensorDeviceClass.WEIGHT,
+        native_unit_of_measurement=UnitOfMass.GRAMS,
+        state_class=SensorStateClass.MEASUREMENT,
+        value_fn=_raw("weight_g"),
+    ),
+    OpenCookSensorDescription(
+        key="motor_speed",
+        native_unit_of_measurement=REVOLUTIONS_PER_MINUTE,
+        state_class=SensorStateClass.MEASUREMENT,
+        value_fn=_raw("motor_rpm"),
     ),
     OpenCookSensorDescription(
         key="recipe",

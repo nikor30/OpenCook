@@ -27,6 +27,8 @@
           "paused": "Paused",
           "sleep": "Sleep",
           "error": "Error",
+          "locking": "Locking the lid",
+          "turbo": "Turbo",
           "complete": "Complete",
           "offline": "Offline"
         }
@@ -48,6 +50,15 @@
       },
       "fault": {
         "name": "Fault code"
+      },
+      "temperature": {
+        "name": "Temperature"
+      },
+      "weight": {
+        "name": "Weight"
+      },
+      "motor_speed": {
+        "name": "Motor speed"
       }
     },
     "binary_sensor": {
@@ -56,6 +67,104 @@
       },
       "running": {
         "name": "Running"
+      },
+      "confirmation_pending": {
+        "name": "Waiting for confirmation"
+      }
+    },
+    "button": {
+      "stop": {
+        "name": "Stop"
+      },
+      "pause": {
+        "name": "Pause"
+      },
+      "resume": {
+        "name": "Resume"
+      },
+      "tare": {
+        "name": "Tare scale"
+      }
+    }
+  },
+  "selector": {
+    "mode": {
+      "options": {
+        "manual": "Manual",
+        "keep_warm": "Keep warm",
+        "knead": "Knead"
+      }
+    }
+  },
+  "services": {
+    "start": {
+      "name": "Start cooking",
+      "description": "Sends a cooking job to the cooker. It starts once someone confirms it on the cooker's screen.",
+      "fields": {
+        "duration": {
+          "name": "Duration",
+          "description": "How long the cooker runs."
+        },
+        "mode": {
+          "name": "Mode",
+          "description": "Manual, keep warm (60-80 °C) or knead."
+        },
+        "temperature": {
+          "name": "Temperature",
+          "description": "Target temperature, 35-150 °C. Leave empty for no heat."
+        },
+        "speed": {
+          "name": "Speed",
+          "description": "The cooker's level, 0.5-10. Leave empty for no blade. At most 3 above 80 °C."
+        },
+        "reverse": {
+          "name": "Reverse",
+          "description": "Turn the blade backwards."
+        },
+        "name": {
+          "name": "Name",
+          "description": "Shown on the cooker and in the statistics."
+        }
+      }
+    },
+    "adjust": {
+      "name": "Change the running job",
+      "description": "Changes time, temperature or speed while cooking. Turning something up waits for a confirmation on the cooker.",
+      "fields": {
+        "duration": {
+          "name": "Remaining time",
+          "description": "New remaining time from now."
+        },
+        "temperature": {
+          "name": "Temperature",
+          "description": "New target temperature; 0 turns the heat off."
+        },
+        "speed": {
+          "name": "Speed",
+          "description": "New level; 0 stops the blade."
+        },
+        "reverse": {
+          "name": "Reverse",
+          "description": "Turn the blade backwards."
+        }
+      }
+    },
+    "show_message": {
+      "name": "Show a message",
+      "description": "Shows a short message on the cooker's screen.",
+      "fields": {
+        "message": {
+          "name": "Message",
+          "description": "The text."
+        },
+        "title": {
+          "name": "Title",
+          "description": "Small line above the text."
+        },
+        "duration": {
+          "name": "Duration",
+          "description": "Seconds until it disappears."
+        }
       }
     }
   }

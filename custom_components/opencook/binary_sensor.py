@@ -1,4 +1,4 @@
-"""Binary sensors: is the cooker online, is it cooking."""
+"""Binary sensors: is the cooker online, is it cooking, does a request wait for confirmation."""
 
 from __future__ import annotations
 
@@ -40,6 +40,11 @@ BINARY_SENSORS: tuple[OpenCookBinarySensorDescription, ...] = (
         value_fn=lambda data: (
             bool(data.get("reachable")) and data.get("status") in RUNNING_STATUS_CODES
         ),
+    ),
+    OpenCookBinarySensorDescription(
+        # A start or "turn up" sent from here waits until someone confirms it on the cooker.
+        key="confirmation_pending",
+        value_fn=lambda data: bool((data.get("control") or {}).get("pending")),
     ),
 )
 
