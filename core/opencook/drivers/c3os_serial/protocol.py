@@ -337,6 +337,26 @@ def build_manual_profile(
     return build_program([Phase(duration_s, temp_c, speed_level, reverse)])
 
 
+# Warmhalten (App-Modus 17): eigenes Header-Flag statt 0x81, eine Phase ohne Motor.
+KEEP_WARM_MIN_C = 60
+KEEP_WARM_MAX_C = 80
+KEEP_WARM_MAX_S = 12 * 3600
+_KEEP_WARM_FLAG = 0x01  # Header-Byte 7 (Default-Profil: 0x81)
+
+
+def build_keep_warm_profile(*, temp_c: int = 70, duration_s: int = 3600) -> bytes:
+    """Warmhalte-Profil wie der App-Modus: 60–80 °C, max. 12 h, Motor aus."""
+    if not KEEP_WARM_MIN_C <= temp_c <= KEEP_WARM_MAX_C:
+        raise ClampError(f"Warmhalten nur {KEEP_WARM_MIN_C}–{KEEP_WARM_MAX_C} °C, nicht {temp_c}")
+    if not 0 < duration_s <= KEEP_WARM_MAX_S:
+        raise ClampError(f"Warmhalten 1–{KEEP_WARM_MAX_S} s, nicht {duration_s}")
+    profile = CookProfile.from_bytes(build_program([Phase(duration_s, temp_c)]))
+    profile._data[7] = _KEEP_WARM_FLAG
+    profile._data[profile._phase(0, 6)] = 6  # +34 power cycle
+    profile._data[profile._phase(0, 7)] = 6  # +35 power rate
+    return profile.to_bytes()
+
+
 # -- Payloads der Laufzeit-Befehle (Format aus dem Verhalten der App, clean-room) ----------
 def _speed_bytes(speed_level: int, reverse: bool) -> bytes:
     raw = speed_level * RAW_SPEED_PER_LEVEL

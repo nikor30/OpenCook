@@ -217,3 +217,20 @@ def test_program_needs_presence_and_clamps_live_changes_against_the_hottest_phas
         with pytest.raises(ClampError):
             t.set_run_speed(10, confirmed=True)  # Programm wird noch 100 °C heiß
     assert [m for m, _ in sim.commands] == [MethodCode.START_COOK_SET]
+
+
+def test_keep_warm_is_a_flagged_single_phase_profile_within_app_limits(sim: C3osSimulator) -> None:
+    from opencook.drivers.c3os_serial.protocol import build_keep_warm_profile
+
+    with SerialTransport(port=sim.port) as t:
+        with pytest.raises(PresenceRequired):
+            t.start_keep_warm()
+        t.start_keep_warm(temp_c=70, duration_s=600, confirmed=True)
+    blob = _sent(sim, MethodCode.START_COOK_SET)
+    p = CookProfile.from_bytes(blob)
+    assert blob[7] == 0x01  # Warmhalte-Flag statt 0x81
+    assert (p.phase_count(), p.get_phase_temp(0), p.get_phase_speed(0)) == (1, 70, 0)
+    assert p.get_phase_duration(0) == 600
+    for bad in ({"temp_c": 90}, {"temp_c": 50}, {"duration_s": 12 * 3600 + 1}):
+        with pytest.raises(ClampError):
+            build_keep_warm_profile(**bad)

@@ -19,6 +19,7 @@ from opencook.drivers.c3os_serial.protocol import (
     DeviceStatus,
     MethodCode,
     Phase,
+    build_keep_warm_profile,
     build_manual_profile,
     build_program,
     build_turbo_profile,
@@ -166,6 +167,16 @@ class SerialTransport:
             raise PresenceRequired(f"{what} braucht eine Präsenzbestätigung (Hartregel)")
         if not self._run:
             raise ProtocolError(f"{what}: kein von OpenCook gestarteter Lauf")
+
+    def start_keep_warm(
+        self, *, temp_c: int = 70, duration_s: int = 3600, confirmed: bool = False
+    ) -> None:
+        """Warmhalten starten (Heizen → Präsenzbestätigung Pflicht)."""
+        if not confirmed:
+            raise PresenceRequired("START_COOK braucht eine Präsenzbestätigung (Hartregel)")
+        profile = build_keep_warm_profile(temp_c=temp_c, duration_s=duration_s)
+        self._expect_success(MethodCode.START_COOK_SET, profile)
+        self._run = {"duration_s": duration_s, "temp_c": temp_c, "speed_level": 0, "reverse": False}
 
     def start_program(self, phases: list[Phase], *, confirmed: bool = False) -> None:
         """Mehrphasiges Programm starten. Live-Änderungen klemmen gegen die heißeste Phase."""
