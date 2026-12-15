@@ -179,6 +179,12 @@ Präsenzbestätigung vor Heiz-/Messerschritten. Der MCU meldet Fehler (Byte 11) 
   pulst nur gelegentlich (`ih_gear` 120 in ~14 % der Abfragen, mehrere Sekunden am Stück), Motor aus. Status bleibt
   aber **`1 cooking`**, nicht `2 keep_warm` – das Flag allein erzeugt keinen Warmhalte-Status. STOP → standby.
 
+- **Motor-Sondermodi live** (kalt, Wasser im Topf, je 30 s, endet mit `finish`):
+  - **Typ 3 Intervall**, Stufe 2,0, cycle 6 / ratio 4: Takt ~6 s, davon ~4 s an (≈116 U/min), ~2 s Stillstand.
+  - **Typ 5 Kneten**, roh 45, cycle 6 / ratio 3: Takt ~6 s, davon ~3 s an (≈700 U/min), ~3 s Stillstand.
+  - Hypothese aus beiden Läufen: **cycle = Periode in s, ratio = Einschaltdauer in s**. Einzelne Pulse laufen
+    rückwärts (`motor=2`; Intervall: 3. Puls, Kneten: 5. Puls) – Muster noch nicht geklärt.
+
 ## Eingebaute Modi der Stock-App (statisch, aus den Default-Profilen der App abgeleitet)
 Die App hat keine eigenen Befehle für Warmhalten, Reinigen oder Kneten: jeder Modus ist nur ein **CookProfile**
 mit passenden Phasenwerten, gestartet per `START_COOK_SET` wie ein manueller Lauf. Werte (nur Verhalten, keine Blobs):
@@ -203,7 +209,7 @@ mit passenden Phasenwerten, gestartet per `START_COOK_SET` wie ein manueller Lau
 
 ## Offene Punkte (brauchen aktuierende Live-Tests, mit Präsenz)
 - Exakte Payloads der `RUN_COOK_*`-Setter. (`CLEAR_WEIGHT_SET`: leer, belegt.)
-- Warmhalten funktioniert (hält Temperatur), meldet aber `status=1`; wann der MCU `status=2` meldet, ist offen. Speed types 3/5 live prüfen. Temperaturen >100 °C (trocken/Öl) ungeprüft.
+- Warmhalten funktioniert (hält Temperatur), meldet aber `status=1`; wann der MCU `status=2` meldet, ist offen. Speed types 3/5 live belegt (s. o.); Rückwärts-Pulsmuster offen. Temperaturen >100 °C (trocken/Öl) ungeprüft.
 
 ## Drehknopf (nicht über ttyS2)
 Der Drehknopf ist ein eigenes Kernel-Eingabegerät, unabhängig vom MCU: `/dev/input/event3` „EncodeKey"
