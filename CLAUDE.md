@@ -198,6 +198,7 @@ PYTHONPATH=core python tools/android_vectors.py   # Testvektoren für den Kotlin
   „dunkel“ = schwarze Fläche + Fenster-Helligkeit 0, das Gerät schläft NICHT (System-Timeout bleibt unendlich,
   WLAN/API bleiben an). Die weckende Berührung bzw. Knopfraste wird verschluckt. In Bimbis Küche: dieselben Sensoren
   wie das Küchentablet (`/root/hometabletts/ha/devices.py`: Kamera-Bewegung, Wohnzimmer, Treppenhaus, Kühlschranktür).
+  Am Gerät mit den echten Sensoren beobachtet (22:26 dunkel, Helligkeits-Override 0; 22:33 wieder wach).
   Demo: `POST /demo/presence/off|on`. Fallstrick: `pkill -f <muster>` in einem Bash-Aufruf trifft die eigene Shell
   (Exit 144, Rest läuft nicht) → `pgrep -f "tools/[s]imulator.py"`. Wenn jemand am Gerät ist, nicht auf den Simulator
   umschalten (am 15.12. hat der Nutzer währenddessen Tara und Wecker bedient – gingen an den Simulator).
