@@ -15,3 +15,8 @@ def test_no_syntax_newer_than_chrome_74() -> None:
         if re.search(r"\?\.|\?\?", line)
     ]
     assert not hits, hits
+
+
+def test_replace_children_is_polyfilled() -> None:
+    # Seiten nutzen replaceChildren (Chrome 86+); nav.js muss es für die Geräte-WebView nachrüsten.
+    assert "Element.prototype.replaceChildren =" in (STATIC / "nav.js").read_text()

@@ -1,4 +1,11 @@
 // Shared tab navigation. Each page has <nav id="tabs"></nav> and loads this script.
+// Geräte-WebView ist Chrome 74: replaceChildren kam erst mit Chrome 86 (nav.js lädt auf jeder Seite zuerst).
+if (!Element.prototype.replaceChildren) {
+  Element.prototype.replaceChildren = function (...nodes) {
+    this.textContent = "";
+    this.append(...nodes);
+  };
+}
 (() => {
   const ICONS = {
     recipes:
