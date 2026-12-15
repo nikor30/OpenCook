@@ -285,6 +285,11 @@ def _check_clamps(temp_c: int | None, speed_level: int | None) -> None:
         )
 
 
+# Speed-Byte = Geräte-Stufe × 10 (App: ±100 = Stufe ±10.0; am Gerät belegt: 20 → Stufe 2, 113 U/min).
+# OpenCook rechnet in 20er-Stufen (recipes/c3os.py) → 1 OpenCook-Stufe = 0,5 Geräte-Stufe = 5 roh.
+RAW_SPEED_PER_LEVEL = 5
+
+
 def build_manual_profile(
     *,
     duration_s: int,
@@ -305,5 +310,5 @@ def build_manual_profile(
     if temp_c is not None:
         profile.set_phase_temp(0, temp_c)
     level = 0 if speed_level is None else (-speed_level if reverse else speed_level)
-    profile.set_phase_speed(0, level)
+    profile.set_phase_speed(0, level * RAW_SPEED_PER_LEVEL)
     return profile.to_bytes()

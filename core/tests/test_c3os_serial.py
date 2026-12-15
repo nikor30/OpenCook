@@ -127,7 +127,7 @@ def test_build_manual_profile_sets_phase0_and_total() -> None:
     assert crc16_ccitt(blob[:-2]) == int.from_bytes(blob[-2:], "big")
     profile = CookProfile.from_bytes(blob)
     assert profile.get_phase_temp(0) == 90
-    assert profile.get_phase_speed(0) == 3
+    assert profile.get_phase_speed(0) == 15  # Stufe 3 (20er) = 1,5 am Gerät = roh 15
     assert profile.get_phase_duration(0) == 300
     assert profile.get_total_duration() == 300
     assert profile.phase_count() == 1  # nur Phase 0 hat Dauer
@@ -137,7 +137,7 @@ def test_build_manual_profile_reverse() -> None:
     profile = CookProfile.from_bytes(
         build_manual_profile(duration_s=60, temp_c=None, speed_level=2, reverse=True)
     )
-    assert profile.get_phase_speed(0) == -2
+    assert profile.get_phase_speed(0) == -10
 
 
 def test_clamp_rejects_overtemp() -> None:
@@ -152,3 +152,9 @@ def test_clamp_rejects_fast_speed_when_hot() -> None:
 
 def test_clamp_allows_fast_speed_when_cold() -> None:
     build_manual_profile(duration_s=60, temp_c=50, speed_level=10)  # darf nicht werfen
+
+
+def test_max_level_maps_to_device_max() -> None:
+    # App-Bereich ±100 roh = Geräte-Stufe ±10.0
+    profile = CookProfile.from_bytes(build_manual_profile(duration_s=10, speed_level=20))
+    assert profile.get_phase_speed(0) == 100

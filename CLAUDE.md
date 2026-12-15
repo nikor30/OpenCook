@@ -12,7 +12,7 @@ Fahrplan & Phasen: **KICKSTART.md**. Protokollwissen: **docs/protocol/xiaomi-c3o
 - Offene Kernfragen GELÖST über die ttyS2-Protokollanalyse (docs/protocol/c3os-serial-ttyS2.md):
   Q1 = lokaler Start ist START_COOK_SET 0x80 + CookProfile-Blob (nicht der miIO-recipe-command);
   Q3 Rückwärtslauf = Phase speed type 2; Q7 Live-Gewicht = STATUS_DATA 0x21 Bytes 14–15 (g).
-  Rest-TODO nur noch per Live-Sniff: Q4 Speed-Einheit/Max kalibrieren, RUN_COOK_*/CLEAR_WEIGHT-Payloads.
+  Q4 gelöst (2026-12-15 live): Speed-Byte = Geräte-Stufe ×10 (max 100). Offen: RUN_COOK_*-Payloads, Rückwärts/Heizen live.
 
 ## Harte Regeln
 - Niemals Tokens, `ssecurity`, Cloud-Credentials, Pcaps, APKs, JS-Bundles, Firmware oder Xiaomi/Cookidoo-Inhalte
@@ -130,3 +130,8 @@ python tools/prop_logger.py            # Properties live mitloggen (ENV: OC_DEVI
   zeigte trotz korrekter Komposition weiter den Factory-Screen, bis Display aus/an (`input keyevent KEYCODE_SLEEP/WAKEUP`).
   Die WebView verschluckt das **keydown von F3** (nur keyup kommt an) → Knopf wird auf keyup ausgewertet; `:focus-visible`
   gibt es erst ab Chrome 86 → Fokusring über Klasse `.knob :focus`. `replaceChildren` (Chrome 86) per Polyfill in nav.js. Am Gerät per `input keyevent KEYCODE_F3/F4/F5` getestet.
+- 2026-12-15: LIVE-STEUERUNG BELEGT (Nutzer am Gerät): Brücke = `adb forward tcp:5200` + im Hintergrund laufendes
+  `adb shell toybox nc -L -p 5200 sh -c 'cat /dev/ttyS2 & P=$!; cat > /dev/ttyS2; kill $P'` (Stock-App vorher
+  force-stoppen). TTY **numerisch** roh setzen (toybox-stty-Bug, siehe Protokoll-Doku). Waage (253 g) + Tara laufen;
+  Motor Stufe 2,0 → 113 U/min. MCU schweigt ~10 s nach START (Deckelverriegelung); Fehler 1 = Deckel nicht richtig.
+  Byte 7 ist kein Deckelsensor. Details: docs/protocol/c3os-serial-ttyS2.md „Live-Tests 2026-12-15“.

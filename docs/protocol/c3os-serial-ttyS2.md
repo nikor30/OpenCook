@@ -117,10 +117,28 @@ Präsenzbestätigung vor Heiz-/Messerschritten. Der MCU meldet Fehler (Byte 11) 
   (24 B), dekodiert zu `standby, 25 °C, 0 g` – Frame-Format, Opcodes und Status-Layout bestätigt.
 - RX-CRC ist little-endian (s. o.). Echtes Frame als Regressionstest in `test_c3os_serial.py`.
 
+## Live-Tests 2026-12-15 (mit Präsenz des Nutzers)
+- **TTY-Setup:** `/dev/ttyS2` muss komplett roh sein. toybox 0.8.0 `stty raw`/`-icrnl` ist fehlerhaft (lässt
+  `icrnl`/`ixon` an bzw. setzt beim Negieren alle anderen iflag-Bits, z. B. `istrip`). Zuverlässig:
+  `toybox stty -F /dev/ttyS2 0:0:18b2:0:0:0:0:0:0:0:1:0:0:0:0:0:0:0:0:0:0:0:0` (iflag/oflag/lflag 0,
+  cflag 115200 8N1 CREAD CLOCAL). Mit `icrnl` wurden 0x0d-Bytes zu 0x0a → sporadische CRC-Fehler.
+- **Waage:** Gewicht Bytes 14–15 bestätigt (250-g-Butter → 253 g; negativ nach Tara). `CLEAR_WEIGHT_SET`
+  mit leerem Payload (wie die App) nullt – der erste Versuch wurde mit SUCCESS quittiert, aber ignoriert →
+  nach Tara Gewicht prüfen und ggf. wiederholen.
+- **Byte 7 ist NICHT der Deckelsensor** (blieb beim Öffnen/Schließen 1). Deckelzustand im Standby nicht lesbar.
+- **Speed-Byte = Geräte-Stufe × 10** (App: manuell −100…+100 = Stufe −10,0…+10,0). Roh 1 dreht nicht; roh 20
+  (Stufe 2,0) → 113 U/min. Treiber: OpenCook-20er-Stufe × 5.
+- **START_COOK_SET:** MCU quittiert sofort, antwortet dann ~8–10 s **nicht** auf Status (Deckelverriegelung),
+  danach `cooking`, `motor=1`. Mit nicht korrekt sitzendem Deckel: `status=8 error`, **errorcode 1 = Deckel**
+  (MCU-eigene Verriegelungssperre, Motor läuft nicht). `STOP_COOK_SET` → standby.
+- Während des Laufs ohne Heizen: `ih_status=1`, `ih_gear=0`, Temperatur unverändert (ih_status 1 ≠ Heizen).
+- Fehlercodes (App `ErrorMessage`): 1 Deckel, 2 Topf fehlt, 3/4 Über-/Unterspannung, 5 Topfboden zu heiß,
+  7 IGBT-Temp, 8 IGBT, 10 Topfboden-Sensor, 12 IH, 13/14 Deckelverriegelung links/rechts, 15 Flash,
+  16–27 Motorregler (Strom/Spannung/Hall/Block/Temp/NTC/IGBT), 28 Schrittmotor, 29 Waage.
+
 ## Offene Punkte (brauchen aktuierende Live-Tests, mit Präsenz)
-- Exakte Payloads der `RUN_COOK_*`-Setter und `CLEAR_WEIGHT_SET` (Tara).
-- Speed-Einheit/Max (Q4) am Gerät kalibrieren.
-- Waage-Tara + manuellen Start am Gerät gegen den Simulator verifizieren.
+- Exakte Payloads der `RUN_COOK_*`-Setter. (`CLEAR_WEIGHT_SET`: leer, belegt.)
+- Rückwärtslauf und Heizen live prüfen; Bedeutung von ih_status/ih_gear beim Heizen.
 
 ## Drehknopf (nicht über ttyS2)
 Der Drehknopf ist ein eigenes Kernel-Eingabegerät, unabhängig vom MCU: `/dev/input/event3` „EncodeKey"
