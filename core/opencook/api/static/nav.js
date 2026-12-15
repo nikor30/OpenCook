@@ -41,11 +41,18 @@
   const ADJUSTABLE = 'input[type="number"],input[type="range"]';
   const fire = (el, type) => el.dispatchEvent(new Event(type, { bubbles: true }));
 
+  const KNOB_KEYS = ["F3", "F4", "F5"];
+  // Nur Standardaktion unterdrücken (F5 = neu laden); ausgewertet wird auf keyup, weil die
+  // Geräte-WebView (Chrome 74) das keydown von F3 verschluckt – keyup kommt immer an.
   document.addEventListener("keydown", (e) => {
+    if (KNOB_KEYS.includes(e.key)) e.preventDefault();
+  });
+
+  document.addEventListener("keyup", (e) => {
     const step = { F3: 1, F4: -1 }[e.key];
     if (!step && e.key !== "F5") return;
-    e.preventDefault(); // F5 würde sonst im Browser neu laden
-    if (e.repeat) return; // Halten nicht als Mehrfachdruck werten
+    e.preventDefault();
+    document.documentElement.classList.add("knob");
     const el = document.activeElement;
 
     if (e.key === "F5") {
@@ -72,5 +79,6 @@
   });
 
   // Fokus verlassen beendet den Einstellmodus (z. B. nach Touch woanders).
+  document.addEventListener("pointerdown", () => document.documentElement.classList.remove("knob"));
   document.addEventListener("focusout", (e) => e.target.removeAttribute && e.target.removeAttribute("data-knob-adjust"));
 })();

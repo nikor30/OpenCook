@@ -128,3 +128,5 @@ python tools/prop_logger.py            # Properties live mitloggen (ENV: OC_DEVI
   android.intent.action.VIEW -d http://<core>:8080/` (kein anderer Browser). WebView ist **Chrome 74** → kein `?.`/`??`
   im Static-JS (Test `test_static_compat.py`); nach JS-Änderung `pm clear org.chromium.webview_shell` (Cache). Panel
   zeigte trotz korrekter Komposition weiter den Factory-Screen, bis Display aus/an (`input keyevent KEYCODE_SLEEP/WAKEUP`).
+  Die WebView verschluckt das **keydown von F3** (nur keyup kommt an) → Knopf wird auf keyup ausgewertet; `:focus-visible`
+  gibt es erst ab Chrome 86 → Fokusring über Klasse `.knob :focus`. Am Gerät per `input keyevent KEYCODE_F3/F4/F5` getestet.

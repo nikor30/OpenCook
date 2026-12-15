@@ -71,3 +71,10 @@ def test_adjust_respects_input_limits(page) -> None:  # type: ignore[no-untyped-
     page.keyboard.press("F5")
     page.keyboard.press("F3")
     assert page.input_value("#temp") == "150"  # max des Felds wird nicht überschritten
+
+
+def test_keyup_alone_is_enough(page) -> None:  # type: ignore[no-untyped-def]
+    # Die Geräte-WebView (Chrome 74) liefert für F3 nur keyup, kein keydown.
+    load(page)
+    page.keyboard.up("F3")
+    assert focused(page) == "Live"
