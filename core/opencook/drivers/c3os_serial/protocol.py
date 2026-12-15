@@ -96,7 +96,9 @@ def crc16_ccitt(data: bytes) -> int:
     return crc
 
 
-def encode_frame(method: int, data: bytes = b"", index: int = 0, *, crc_little: bool = False) -> bytes:
+def encode_frame(
+    method: int, data: bytes = b"", index: int = 0, *, crc_little: bool = False
+) -> bytes:
     """Ein Frame bauen. `index` wird von der I/O-Schicht rollend vergeben (1..254).
 
     CRC-Byteordnung ist asymmetrisch (per Live-Sniff am Gerät bestätigt, 2026-12-15):
@@ -119,8 +121,9 @@ def decode_frame(buf: bytes, *, crc_little: bool = True) -> tuple[int, int, byte
     end = 5 + length
     if len(buf) < end + 2:
         raise CRCError("Frame zu kurz für angegebene Länge")
-    order = "little" if crc_little else "big"
-    if int.from_bytes(buf[end : end + 2], order) != crc16_ccitt(buf[:end]):
+    tail = buf[end : end + 2]
+    received = int.from_bytes(tail, "little") if crc_little else int.from_bytes(tail, "big")
+    if received != crc16_ccitt(buf[:end]):
         raise CRCError("CRC16 verweht")
     return buf[1], buf[2], buf[5:end]
 
@@ -262,7 +265,7 @@ class CookProfile:
 
     def to_bytes(self) -> bytes:
         """Blob mit frisch berechnetem CRC16 (big-endian) in den letzten 2 Bytes."""
-        crc = crc16_ccitt(self._data[:-2])
+        crc = crc16_ccitt(bytes(self._data[:-2]))
         self._data[-2] = (crc >> 8) & 0xFF
         self._data[-1] = crc & 0xFF
         return bytes(self._data)
@@ -285,7 +288,7 @@ def _check_clamps(temp_c: int | None, speed_level: int | None) -> None:
         )
 
 
-# Speed-Byte = Geräte-Stufe × 10 (App: ±100 = Stufe ±10.0; am Gerät belegt: 20 → Stufe 2, 113 U/min).
+# Speed-Byte = Geräte-Stufe × 10 (App: ±100 = Stufe ±10.0; live: roh 20 → 113 U/min).
 # OpenCook rechnet in 20er-Stufen (recipes/c3os.py) → 1 OpenCook-Stufe = 0,5 Geräte-Stufe = 5 roh.
 RAW_SPEED_PER_LEVEL = 5
 
@@ -312,3 +315,38 @@ def build_manual_profile(
     level = 0 if speed_level is None else (-speed_level if reverse else speed_level)
     profile.set_phase_speed(0, level * RAW_SPEED_PER_LEVEL)
     return profile.to_bytes()
+
+
+# -- Payloads der Laufzeit-Befehle (Format aus dem Verhalten der App, clean-room) ----------
+def _speed_bytes(speed_level: int, reverse: bool) -> bytes:
+    raw = speed_level * RAW_SPEED_PER_LEVEL
+    return bytes((0 if raw == 0 else (2 if reverse else 1), raw))  # [Typ, Betrag]
+
+
+def run_temp_payload(temp_c: int, *, speed_level: int | None) -> bytes:
+    """RUN_COOK_TEMP_SET: [°C]. Clamp gegen die aktuell laufende Stufe."""
+    _check_clamps(temp_c, speed_level)
+    return bytes((temp_c,))
+
+
+def run_speed_payload(speed_level: int, *, reverse: bool = False, temp_c: int | None) -> bytes:
+    """RUN_COOK_SPEED_SET: [Typ, Betrag]. Clamp gegen die aktuell laufende Temperatur."""
+    _check_clamps(temp_c, speed_level)
+    return _speed_bytes(speed_level, reverse)
+
+
+def run_duration_payload(seconds: int) -> bytes:
+    """RUN_COOK_DURATION_SET: 2 Byte, gleiche Kodierung wie die Phasendauer."""
+    return bytes(_encode_duration(seconds))
+
+
+def proceed_payload(
+    *, duration_s: int, temp_c: int | None, speed_level: int | None, reverse: bool = False
+) -> bytes:
+    """PROCEED_COOK_SET: [Dauer b0, b1, °C, Speed-Typ, Betrag]."""
+    _check_clamps(temp_c, speed_level)
+    return (
+        bytes(_encode_duration(duration_s))
+        + bytes((temp_c or 0,))
+        + _speed_bytes(speed_level or 0, reverse)
+    )

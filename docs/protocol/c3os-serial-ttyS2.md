@@ -65,7 +65,17 @@ Leseseite liest in 32-Byte-Blöcken (`SerialPortClient`), Single-Thread-Queue, D
 | `0x8A` | STOP_COOK_STRONG_SET | Turbo aus |
 | `0xE0`–`0xEB` | TEST_* | Werks-/Testmodus (nicht für Normalbetrieb) |
 
-Payload-Bytes der `RUN_COOK_*`-Setter (vermutlich 1–2 B Wert) und `CLEAR_WEIGHT_SET`: **TODO sniff**.
+Payloads (aus dem Verhalten der App, clean-room nachgebaut in `protocol.py`):
+
+| Befehl | Payload |
+|---|---|
+| `PAUSE` 0x81, `STOP` 0x82, `CLEAR_WEIGHT` 0x83, `NEXT` 0x84, `STRONG` 0x89, `STOP_STRONG` 0x8A | leer |
+| `PROCEED` 0x85 | `[Dauer b0, b1, °C, Speed-Typ, |Speed|]` |
+| `RUN_COOK_DURATION` 0x86 | `[b0, b1]` – Kodierung wie Phasendauer |
+| `RUN_COOK_TEMP` 0x87 | `[°C]` |
+| `RUN_COOK_SPEED` 0x88 | `[Speed-Typ, |Speed|]` (Typ 1 vorwärts, 2 rückwärts) |
+
+Dauer-Kodierung: App schaltet erst ab 5 h auf das Stundenflag, `protocol.py` schon ab 128 min (unter 128 min identisch).
 
 ## STATUS_DATA (`0x21`) Payload – 24 Bytes (observed)
 | Byte | Feld | Hinweis |

@@ -23,8 +23,8 @@ from opencook.drivers.c3os_serial.protocol import (
 
 __all__ = [
     "START",
-    "CookProfile",
     "CRCError",
+    "CookProfile",
     "DeviceStatus",
     "MethodCode",
     "build_manual_profile",

@@ -45,7 +45,9 @@ def test_clear_weight_tares(sim: C3osSimulator) -> None:
 def test_rolling_index_wraps(sim: C3osSimulator) -> None:
     with SerialTransport(port=sim.port) as t:
         indexes = [t._next_index() for _ in range(256)]
-    assert indexes[0] == 1 and indexes[253] == 254 and indexes[254] == 1
+    assert indexes[0] == 1
+    assert indexes[253] == 254
+    assert indexes[254] == 1
 
 
 def test_start_manual_requires_confirmation(sim: C3osSimulator) -> None:
@@ -94,3 +96,72 @@ def test_reader_unreachable_when_no_server() -> None:
     reader = C3osSerialReader(SerialTransport(port=port, timeout=0.3))
     state = asyncio.run(reader.read_state())
     assert state.reachable is False
+
+
+# -- Laufzeit-Befehle (Pause/Fortsetzen, Live-Änderung, Turbo) --------------------------------
+from opencook.drivers.c3os_serial.protocol import MethodCode  # noqa: E402
+from opencook.drivers.c3os_serial.transport import ProtocolError  # noqa: E402
+
+
+def _sent(sim: C3osSimulator, method: int) -> bytes:
+    return [d for m, d in sim.commands if m == method][-1]
+
+
+def test_pause_and_proceed_resend_run_values(sim: C3osSimulator) -> None:
+    with SerialTransport(port=sim.port) as t:
+        t.start_manual(duration_s=90, temp_c=40, speed_level=2, confirmed=True)
+        t.pause()
+        assert t.poll_status().status_label == "pause"
+        t.proceed(confirmed=True)
+        assert t.poll_status().status_label == "cooking"
+    # [Dauer 1:30 → 1, 30][40 °C][vorwärts][Stufe 2 → roh 10]
+    assert _sent(sim, MethodCode.PROCEED_COOK_SET) == bytes((1, 30, 40, 1, 10))
+
+
+def test_run_setters_encode_payloads(sim: C3osSimulator) -> None:
+    with SerialTransport(port=sim.port) as t:
+        t.start_manual(duration_s=60, temp_c=50, speed_level=2, confirmed=True)
+        t.set_run_temp(60, confirmed=True)
+        t.set_run_speed(4, reverse=True, confirmed=True)
+        t.set_run_duration(125, confirmed=True)
+    assert _sent(sim, MethodCode.RUN_COOK_TEMP_SET) == bytes((60,))
+    assert _sent(sim, MethodCode.RUN_COOK_SPEED_SET) == bytes((2, 20))  # rückwärts, roh 20
+    assert _sent(sim, MethodCode.RUN_COOK_DURATION_SET) == bytes((2, 5))
+
+
+def test_run_changes_are_clamped_against_the_running_values(sim: C3osSimulator) -> None:
+    with SerialTransport(port=sim.port) as t:
+        t.start_manual(duration_s=60, temp_c=100, speed_level=4, confirmed=True)
+        with pytest.raises(ClampError):
+            t.set_run_speed(10, confirmed=True)  # heiß → max. Stufe 6
+        with pytest.raises(ClampError):
+            t.set_run_temp(160, confirmed=True)
+        with pytest.raises(ClampError):
+            t.turbo(confirmed=True)  # Sollwert über 80 °C
+    assert MethodCode.RUN_COOK_SPEED_SET not in [m for m, _ in sim.commands]
+    assert MethodCode.RUN_COOK_STRONG_SET not in [m for m, _ in sim.commands]
+
+
+def test_turbo_refused_when_pot_is_hot(sim: C3osSimulator) -> None:
+    with SerialTransport(port=sim.port) as t:
+        t.start_manual(duration_s=10, speed_level=4, confirmed=True)
+        sim.set_raw_temp(90)  # Topf noch heiß von vorher
+        with pytest.raises(ClampError):
+            t.turbo(confirmed=True)
+        sim.set_raw_temp(30)
+        t.turbo(confirmed=True)
+        assert t.poll_status().status == 10
+        t.stop_turbo()
+
+
+def test_run_actions_need_presence_and_an_own_run(sim: C3osSimulator) -> None:
+    with SerialTransport(port=sim.port) as t:
+        with pytest.raises(ProtocolError):
+            t.proceed(confirmed=True)  # kein Lauf von uns
+        t.start_manual(duration_s=10, speed_level=2, confirmed=True)
+        for action in (t.proceed, t.turbo, lambda **kw: t.set_run_speed(2, **kw)):
+            with pytest.raises(PresenceRequired):
+                action()
+        t.stop()
+        with pytest.raises(ProtocolError):
+            t.set_run_temp(50, confirmed=True)  # nach Stopp vergessen

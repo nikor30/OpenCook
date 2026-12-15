@@ -8,7 +8,7 @@ anzeigen kann.
 from __future__ import annotations
 
 import asyncio
-from datetime import datetime, timezone
+from datetime import UTC, datetime
 
 from opencook.drivers.base import CookerState
 from opencook.drivers.c3os_serial.transport import SerialTransport, TransportError
@@ -19,7 +19,7 @@ class C3osSerialReader:
         self._transport = transport
 
     async def read_state(self) -> CookerState:
-        now = datetime.now(timezone.utc)
+        now = datetime.now(UTC)
         try:
             status = await asyncio.to_thread(self._transport.poll_status)
         except (TransportError, OSError, ValueError):

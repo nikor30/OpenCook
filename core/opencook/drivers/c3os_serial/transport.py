@@ -11,15 +11,22 @@ Sicherheit (Hartregel): heiz-/messerauslösende Aktionen brauchen eine Präsenzb
 from __future__ import annotations
 
 import socket
+from typing import Any
 
 from opencook.drivers.c3os_serial.protocol import (
+    ClampError,
     DeviceStatus,
     MethodCode,
     build_manual_profile,
     decode_frame,
     encode_frame,
     parse_status,
+    proceed_payload,
+    run_duration_payload,
+    run_speed_payload,
+    run_temp_payload,
 )
+from opencook.recipes.c3os import HOT_TEMP_C
 
 _HEADER_LEN = 5  # start + index + method + length(2)
 
@@ -32,12 +39,14 @@ class ProtocolError(Exception):
     """Antwort des MCU passt nicht zur Anfrage (falscher Opcode / FAIL)."""
 
 
-class PresenceRequired(Exception):
+class PresenceRequired(Exception):  # noqa: N818 – öffentlicher Name, von Tests/Doku genutzt
     """Heiz-/Messerschritt ohne Präsenzbestätigung (Hartregel)."""
 
 
 class SerialTransport:
     def __init__(self, host: str = "127.0.0.1", port: int = 5200, timeout: float = 2.0) -> None:
+        # Werte des laufenden, von uns gestarteten Laufs: Änderungen werden gegen sie geklemmt.
+        self._run: dict[str, Any] = {}
         self._host = host
         self._port = port
         self._timeout = timeout
@@ -57,7 +66,9 @@ class SerialTransport:
         try:
             self._sock = socket.create_connection((self._host, self._port), timeout=self._timeout)
         except OSError as err:
-            raise TransportError(f"Verbindung zu {self._host}:{self._port} fehlgeschlagen: {err}")
+            raise TransportError(
+                f"Verbindung zu {self._host}:{self._port} fehlgeschlagen: {err}"
+            ) from err
 
     def close(self) -> None:
         if self._sock is not None:
@@ -69,13 +80,14 @@ class SerialTransport:
         return self._index
 
     def _recv_exact(self, n: int) -> bytes:
-        assert self._sock is not None
+        if self._sock is None:
+            raise TransportError("nicht verbunden")
         chunks: list[bytes] = []
         remaining = n
         while remaining > 0:
             try:
                 chunk = self._sock.recv(remaining)
-            except (TimeoutError, socket.timeout) as err:
+            except TimeoutError as err:
                 raise TransportError(f"Lese-Timeout nach {n - remaining}/{n} Bytes") from err
             if not chunk:
                 raise TransportError("Verbindung vom Gegenüber geschlossen")
@@ -91,7 +103,8 @@ class SerialTransport:
     def request(self, method: int, data: bytes = b"") -> tuple[int, bytes]:
         """Frame senden, Antwort-Frame lesen und (method, data) der Antwort liefern."""
         self.connect()
-        assert self._sock is not None
+        if self._sock is None:
+            raise TransportError("nicht verbunden")
         self._sock.sendall(encode_frame(method, data, self._next_index()))
         _, reply_method, reply_data = decode_frame(self._read_frame())
         return reply_method, reply_data
@@ -118,6 +131,7 @@ class SerialTransport:
 
     def stop(self) -> None:
         self._expect_success(MethodCode.STOP_COOK_SET)
+        self._run = {}
 
     def start_manual(
         self,
@@ -135,3 +149,50 @@ class SerialTransport:
             duration_s=duration_s, temp_c=temp_c, speed_level=speed_level, reverse=reverse
         )
         self._expect_success(MethodCode.START_COOK_SET, profile)
+        self._run = {
+            "duration_s": duration_s,
+            "temp_c": temp_c,
+            "speed_level": speed_level,
+            "reverse": reverse,
+        }
+
+    def _require(self, confirmed: bool, what: str) -> None:
+        if not confirmed:
+            raise PresenceRequired(f"{what} braucht eine Präsenzbestätigung (Hartregel)")
+        if not self._run:
+            raise ProtocolError(f"{what}: kein von OpenCook gestarteter Lauf")
+
+    def set_run_temp(self, temp_c: int, *, confirmed: bool = False) -> None:
+        self._require(confirmed, "Temperatur ändern")
+        payload = run_temp_payload(temp_c, speed_level=self._run["speed_level"])
+        self._expect_success(MethodCode.RUN_COOK_TEMP_SET, payload)
+        self._run["temp_c"] = temp_c
+
+    def set_run_speed(
+        self, speed_level: int, *, reverse: bool = False, confirmed: bool = False
+    ) -> None:
+        self._require(confirmed, "Stufe ändern")
+        payload = run_speed_payload(speed_level, reverse=reverse, temp_c=self._run["temp_c"])
+        self._expect_success(MethodCode.RUN_COOK_SPEED_SET, payload)
+        self._run.update(speed_level=speed_level, reverse=reverse)
+
+    def set_run_duration(self, duration_s: int, *, confirmed: bool = False) -> None:
+        self._require(confirmed, "Dauer ändern")  # verlängert Heizen/Messer
+        self._expect_success(MethodCode.RUN_COOK_DURATION_SET, run_duration_payload(duration_s))
+        self._run["duration_s"] = duration_s
+
+    def proceed(self, *, confirmed: bool = False) -> None:
+        """Nach pause() mit den gemerkten Werten fortsetzen."""
+        self._require(confirmed, "Fortsetzen")
+        self._expect_success(MethodCode.PROCEED_COOK_SET, proceed_payload(**self._run))
+
+    def turbo(self, *, confirmed: bool = False) -> None:
+        """Turbo (RUN_COOK_STRONG_SET). Nie bei heißem Topf oder heißem Sollwert."""
+        self._require(confirmed, "Turbo")
+        hot = (self._run["temp_c"] or 0) > HOT_TEMP_C or self.poll_status().temp_c > HOT_TEMP_C
+        if hot:
+            raise ClampError(f"Turbo über {HOT_TEMP_C} °C nicht erlaubt")
+        self._expect_success(MethodCode.RUN_COOK_STRONG_SET)
+
+    def stop_turbo(self) -> None:
+        self._expect_success(MethodCode.STOP_COOK_STRONG_SET)

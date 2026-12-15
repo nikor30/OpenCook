@@ -29,6 +29,7 @@ class C3osSimulator:
         self._srv: socket.socket | None = None
         self._thread: threading.Thread | None = None
         self._stop = threading.Event()
+        self.commands: list[tuple[int, bytes]] = []  # alles außer STATUS, für Testprüfungen
 
     # -- Status aus Testsicht setzen --------------------------------------
     def set_status_code(self, code: int) -> None:
@@ -46,8 +47,10 @@ class C3osSimulator:
     # -- Lebenszyklus ------------------------------------------------------
     @property
     def port(self) -> int:
-        assert self._srv is not None
-        return self._srv.getsockname()[1]
+        if self._srv is None:
+            raise RuntimeError("Simulator nicht gestartet")
+        port: int = self._srv.getsockname()[1]
+        return port
 
     def start(self) -> None:
         self._srv = socket.socket(socket.AF_INET, socket.SOCK_STREAM)
@@ -75,11 +78,12 @@ class C3osSimulator:
 
     # -- Server-Innenleben -------------------------------------------------
     def _accept_loop(self) -> None:
-        assert self._srv is not None
+        if self._srv is None:
+            return
         while not self._stop.is_set():
             try:
                 conn, _ = self._srv.accept()
-            except (TimeoutError, socket.timeout):
+            except TimeoutError:
                 continue
             except OSError:
                 break
@@ -93,7 +97,9 @@ class C3osSimulator:
             if frame is None:
                 return
             try:
-                index, method, data = decode_frame(frame, crc_little=False)  # Befehle sind big-endian
+                index, method, data = decode_frame(
+                    frame, crc_little=False
+                )  # Befehle sind big-endian
             except CRCError:
                 continue  # fehlerhafter Frame: ignorieren (die App retryt)
             conn.sendall(self._reply(index, method, data))
@@ -111,7 +117,7 @@ class C3osSimulator:
         while len(buf) < n and not self._stop.is_set():
             try:
                 chunk = conn.recv(n - len(buf))
-            except (TimeoutError, socket.timeout):
+            except TimeoutError:
                 continue
             except OSError:
                 return None
@@ -123,11 +129,24 @@ class C3osSimulator:
     def _reply(self, index: int, method: int, data: bytes) -> bytes:
         if method == MethodCode.STATUS_SET:
             return encode_frame(MethodCode.STATUS_DATA, bytes(self.status), index, crc_little=True)
+        self.commands.append((method, data))
         if method == MethodCode.CLEAR_WEIGHT_SET:
             self.set_weight(0)
             return self._ack(index)
         if method == MethodCode.START_COOK_SET:
             self.set_status_code(1)  # cooking
+            return self._ack(index)
+        if method in (MethodCode.PROCEED_COOK_SET, MethodCode.STOP_COOK_STRONG_SET):
+            self.set_status_code(1)
+            return self._ack(index)
+        if method == MethodCode.RUN_COOK_STRONG_SET:
+            self.set_status_code(10)  # strong/turbo
+            return self._ack(index)
+        if method in (
+            MethodCode.RUN_COOK_TEMP_SET,
+            MethodCode.RUN_COOK_SPEED_SET,
+            MethodCode.RUN_COOK_DURATION_SET,
+        ):
             return self._ack(index)
         if method in (MethodCode.PAUSE_COOK_SET, MethodCode.STOP_COOK_SET):
             self.set_status_code(3 if method == MethodCode.PAUSE_COOK_SET else 0)
