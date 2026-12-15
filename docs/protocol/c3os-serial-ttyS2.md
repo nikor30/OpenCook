@@ -85,7 +85,7 @@ Dauer-Kodierung: App schaltet erst ab 5 h auf das Stundenflag, `protocol.py` sch
 | 2 | IH status | Heizstatus |
 | 3 | IH gear | Heizstufe |
 | 4 | raw temp °C | Topfboden; App rundet auf 5er |
-| 6 | motor status | |
+| 6 | motor status | live: 0 aus, 1 vorwärts, 2 rückwärts |
 | 7 | (top open?) | live: blieb 1 bei offenem und geschlossenem Deckel – kein Deckelsensor |
 | 8 | (pot present?) | live: blieb 1 ohne Topf – kein Topfsensor |
 | 9 | screen angle | Display-Kippwinkel |
@@ -165,9 +165,19 @@ Präsenzbestätigung vor Heiz-/Messerschritten. Der MCU meldet Fehler (Byte 11) 
 - **Ohne Topf:** Start → `status=8`, **errorcode 2** (Topf), nichts dreht. **Byte 8 ist kein Topfsensor** (blieb 1);
   abgenommener Topf ist nur am Gewicht erkennbar (hier −2 429 g).
 
+### Live-Session 3 (2026-12-15, Nutzer am Gerät, Wasser)
+- **100 °C, Stufe 0,5 rückwärts** (~240 g Wasser): 80 °C nach 2:08, 95 °C nach 3:50, dann **höchste Anzeige 95 °C**,
+  obwohl das Wasser kochte (−115 g in ~6 min). Ab ~5:15 taktet `ih_gear` 120/0 (~alle 20 s ein Puls). 45–47 U/min.
+- **120 °C, ohne Rühren** (~800 g Wasser): 100 °C nach 6:15, danach bleibt `ih_gear` dauerhaft 120 (Ziel nie
+  erreicht), Anzeige max. 100 °C, −40 g Dampf in 2 min. Mit Wasser heißt 120 °C also „Dauerkochen auf Vollgas“;
+  >100 °C nur bei fast trockenem Topf/Öl – über ttyS2 nicht ohne stärkere Absicherung testen.
+- **Mehrphasen-Profil** (30 s Stufe 2,0 / 30 s Stufe 0,5 rückwärts / 60 s 90 °C): MCU schaltet die Phasen selbst
+  weiter (`phase` 0→1→2), `duration` startet je Phase bei 0. Stufe 2,0 ≈ 120 U/min. Nach der letzten Phase
+  `status=11 finish`, Heizung aus; bleibt `finish`, bis `STOP_COOK` → standby. Kein automatisches Warmhalten.
+
 ## Offene Punkte (brauchen aktuierende Live-Tests, mit Präsenz)
 - Exakte Payloads der `RUN_COOK_*`-Setter. (`CLEAR_WEIGHT_SET`: leer, belegt.)
-- Hohe Temperaturen (100/120 °C, Dampf), Mehrphasen-Profile und Warmhalten noch nicht live geprüft.
+- Warmhalten (`status=2`): wie die App es einschaltet, ist noch nicht ermittelt. Temperaturen >100 °C (trocken/Öl) ungeprüft.
 
 ## Drehknopf (nicht über ttyS2)
 Der Drehknopf ist ein eigenes Kernel-Eingabegerät, unabhängig vom MCU: `/dev/input/event3` „EncodeKey"

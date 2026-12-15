@@ -12,7 +12,7 @@ Fahrplan & Phasen: **KICKSTART.md**. Protokollwissen: **docs/protocol/xiaomi-c3o
 - Offene Kernfragen GELÖST über die ttyS2-Protokollanalyse (docs/protocol/c3os-serial-ttyS2.md):
   Q1 = lokaler Start ist START_COOK_SET 0x80 + CookProfile-Blob (nicht der miIO-recipe-command);
   Q3 Rückwärtslauf = Phase speed type 2; Q7 Live-Gewicht = STATUS_DATA 0x21 Bytes 14–15 (g).
-  Q4 gelöst (2026-12-15 live): Speed-Byte = Geräte-Stufe ×10 (max 100). Live belegt: Rückwärts, Heizen 40 °C, Pause/Fortsetzen, Live-Stufe/-Dauer, Stufe 10 (~10 000 U/min), Turbo, Topf-/Deckelsperre. Offen: 100/120 °C, Mehrphasen, Warmhalten.
+  Q4 gelöst (2026-12-15 live): Speed-Byte = Geräte-Stufe ×10 (max 100). Live belegt: Rückwärts, Heizen 40 °C, Pause/Fortsetzen, Live-Stufe/-Dauer, Stufe 10 (~10 000 U/min), Turbo, Topf-/Deckelsperre. Mehrphasen und 100/120 °C mit Wasser live belegt. Offen: Warmhalten, >100 °C trocken.
 
 ## Harte Regeln
 - Niemals Tokens, `ssecurity`, Cloud-Credentials, Pcaps, APKs, JS-Bundles, Firmware oder Xiaomi/Cookidoo-Inhalte
@@ -138,3 +138,6 @@ python tools/prop_logger.py            # Properties live mitloggen (ENV: OC_DEVI
 - 2026-12-15: Live-Session 2: Turbo ist ein eigener Modus (STRONG → auf status 10 warten → START roh 120/2 s →
   STOP_STRONG), `RUN_COOK_DURATION` = neue Restdauer ab jetzt, Bytes 7/8 sind keine Deckel-/Topfsensoren (Topf nur
   übers Gewicht erkennbar). Test-Helfer für überwachte Live-Läufe lag nur im Scratchpad (Abbruch bei Fehlercode/Heizen).
+- 2026-12-15: Live-Session 3: Mit Wasser zeigt Bimbi beim Kochen max. 95–100 °C; Ziel 120 °C = Dauerheizen
+  (Wasser verdampft → Gewicht als Wasserwächter). Mehrphasen-Programm läuft autonom durch (`phase` zählt, danach
+  `finish` bis STOP). Status-Byte 6 = Motorrichtung (1 vor, 2 rück). `pgrep -f` in `adb shell` trifft die eigene Shell.
