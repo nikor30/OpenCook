@@ -1,0 +1,136 @@
+"""Clean-room c3os-ttyS2-Codec gegen bekannte Werte (kein Gerät nötig)."""
+
+from __future__ import annotations
+
+import pytest
+
+from opencook.drivers.c3os_serial import (
+    CookProfile,
+    CRCError,
+    MethodCode,
+    build_manual_profile,
+    crc16_ccitt,
+    decode_frame,
+    encode_frame,
+    parse_status,
+    status_poll_frame,
+)
+from opencook.drivers.c3os_serial.protocol import DEFAULT_PROFILE_HEX, ClampError, _encode_duration
+
+
+def test_default_profile_blob_is_valid() -> None:
+    blob = bytes.fromhex(DEFAULT_PROFILE_HEX)
+    assert len(blob) == 210  # 28 Header + 15*12 Phasen + 2 CRC
+    assert crc16_ccitt(blob[:-2]) == int.from_bytes(blob[-2:], "big") == 0x4E22
+
+
+def test_frame_roundtrip() -> None:
+    data = bytes([0x12, 0x34, 0x56])
+    frame = encode_frame(MethodCode.RUN_COOK_TEMP_SET, data, index=7)
+    assert frame[0] == 0x5A
+    assert decode_frame(frame) == (7, MethodCode.RUN_COOK_TEMP_SET, data)
+
+
+def test_frame_length_is_little_endian_data_length() -> None:
+    frame = encode_frame(MethodCode.START_COOK_SET, b"\x00" * 300, index=1)
+    assert frame[3:5] == (300).to_bytes(2, "little")
+
+
+def test_decode_rejects_bad_crc() -> None:
+    frame = bytearray(encode_frame(MethodCode.STATUS_SET, index=1))
+    frame[-1] ^= 0xFF
+    with pytest.raises(CRCError):
+        decode_frame(bytes(frame))
+
+
+def test_status_poll_frame() -> None:
+    index, method, data = decode_frame(status_poll_frame(index=3))
+    assert (index, method, data) == (3, MethodCode.STATUS_SET, b"")
+
+
+def test_parse_status_decodes_weight_temp_rpm() -> None:
+    payload = bytearray(24)
+    payload[0] = 1  # cooking
+    payload[4] = 77  # raw temp -> rounded to 75
+    payload[12:14] = (1000).to_bytes(2, "little")  # motor rpm
+    payload[14:16] = (500).to_bytes(2, "little", signed=True)  # weight g
+    payload[16:20] = (300).to_bytes(4, "little")  # duration s
+    status = parse_status(bytes(payload))
+    assert status.status_label == "cooking"
+    assert status.raw_temp_c == 77 and status.temp_c == 75
+    assert status.motor_rpm == 1000
+    assert status.weight_g == 500
+    assert status.duration_s == 300
+
+
+def test_parse_status_weight_is_signed() -> None:
+    payload = bytearray(24)
+    payload[14:16] = (-3).to_bytes(2, "little", signed=True)  # Waage leicht negativ
+    assert parse_status(bytes(payload)).weight_g == -3
+
+
+def test_parse_status_wrong_length() -> None:
+    with pytest.raises(ValueError):
+        parse_status(b"\x00" * 20)
+
+
+def test_cookprofile_roundtrip_preserves_default() -> None:
+    blob = bytes.fromhex(DEFAULT_PROFILE_HEX)
+    assert CookProfile.from_bytes(blob).to_bytes() == blob
+
+
+def test_cookprofile_phase_setters() -> None:
+    profile = CookProfile.default()
+    profile.set_phase_temp(0, 90)
+    profile.set_phase_speed(0, 4)
+    profile.set_phase_duration(0, 600)
+    assert profile.get_phase_temp(0) == 90
+    assert profile.get_phase_speed(0) == 4
+    assert profile.get_phase_duration(0) == 600
+
+
+def test_cookprofile_reverse_is_negative_speed() -> None:
+    profile = CookProfile.default()
+    profile.set_phase_speed(2, -5)
+    assert profile.get_phase_speed(2) == -5  # speed type 2 = Rückwärtslauf
+
+
+@pytest.mark.parametrize("seconds", [0, 30, 90, 300, 600, 3600, 7140])
+def test_duration_codec_roundtrips_under_128_minutes(seconds: int) -> None:
+    b0, b1 = _encode_duration(seconds)
+    profile = CookProfile.default()
+    profile.set_phase_duration(0, seconds)
+    assert profile.get_phase_duration(0) == seconds
+
+
+def test_build_manual_profile_sets_phase0_and_total() -> None:
+    blob = build_manual_profile(duration_s=300, temp_c=90, speed_level=3)
+    assert len(blob) == 210
+    assert crc16_ccitt(blob[:-2]) == int.from_bytes(blob[-2:], "big")
+    profile = CookProfile.from_bytes(blob)
+    assert profile.get_phase_temp(0) == 90
+    assert profile.get_phase_speed(0) == 3
+    assert profile.get_phase_duration(0) == 300
+    assert profile.get_total_duration() == 300
+    assert profile.phase_count() == 1  # nur Phase 0 hat Dauer
+
+
+def test_build_manual_profile_reverse() -> None:
+    profile = CookProfile.from_bytes(
+        build_manual_profile(duration_s=60, temp_c=None, speed_level=2, reverse=True)
+    )
+    assert profile.get_phase_speed(0) == -2
+
+
+def test_clamp_rejects_overtemp() -> None:
+    with pytest.raises(ClampError):
+        build_manual_profile(duration_s=60, temp_c=200)
+
+
+def test_clamp_rejects_fast_speed_when_hot() -> None:
+    with pytest.raises(ClampError):
+        build_manual_profile(duration_s=60, temp_c=100, speed_level=10)
+
+
+def test_clamp_allows_fast_speed_when_cold() -> None:
+    build_manual_profile(duration_s=60, temp_c=50, speed_level=10)  # darf nicht werfen

@@ -1,0 +1,116 @@
+# c3os – Lokales Steuerprotokoll über `/dev/ttyS2` (Clean-Room)
+
+**Quelle:** statische Analyse (jadx) der eigenen Backup-APK `com.chunmi.multicooker3`
+(`device/apks/`, gitignored). Reine **Verhaltens-/Formatdokumentation** – kein Herstellercode
+übernommen. Belegt (observed) vs. noch am Gerät zu bestätigen (TODO: sniff) ist markiert.
+
+> Kernaussage: Die Steuerung läuft **nicht** über miIO (das erklärt OpenCook E6/E7 – miIO
+> `set`/Aktionen liefern code 0, bewirken nichts). Die Koch-App schreibt selbst serielle Frames
+> an den MCU. Damit ist lokale Vollsteuerung (Waage, manuelles Kochen, Heizen, Messer) möglich.
+
+## Physical Layer (observed)
+- Device-Node: **`/dev/ttyS2`** (`SerialFactory.POWER_SERIAL`).
+- **115200 Baud, 8N1** (`CVTESerial`/`jniSERIAL.init(…,115200,8,'n',1)`).
+- Zwei austauschbare Backends: Open-Source `android-serialport-api` (`AndroidSerialImpl`) oder
+  MediaTek-JNI (`CVTESerial`). Beide sind nur dumme open/read/write-Pipes – wir brauchen keinen
+  ihrer nativen Code, die Logik steckt komplett in Java/dem Framing.
+
+## Frame-Format (`PowerPack`, observed)
+```
++-------+-------+--------+-----------------+--------------+-----------+
+| start | index | method | length (u16 LE) | data[length] | crc (u16) |
+| 0x5A  | 1 B   | 1 B    | 2 B little-end. | …            | 2 B big-e.|
++-------+-------+--------+-----------------+--------------+-----------+
+```
+- `start` = `0x5A` konstant.
+- `index` = rollende Sequenznr. 1..254 (Wrap bei 255→0), vom Sender gesetzt.
+- `method` = Opcode (Tabelle unten).
+- `length` = **Länge nur der `data`**, u16 **little-endian**. Leerer Frame = 7 Bytes.
+- `crc` = **CRC-16/CCITT** (XMODEM): Polynom `0x1021`, Init `0x0000`, MSB-first, über *alle*
+  Bytes außer den letzten 2. Übertragung **big-endian** (hi, lo) – belegt aus `PowerPack.toPack`
+  und `CookProfile.toHexData`. (Hinweis: `fromPack` liest CRC little-endian – wirkt wie ein
+  RX-Bug; Wire-Wahrheit ist big-endian. TODO: per sniff bestätigen.)
+
+MCU-Antwort: gleiches Frame-Format; Antwort-`data` bei `*_DATA`-Opcodes bzw. `SUCCESS`(0)/`FAIL`(1).
+Leseseite liest in 32-Byte-Blöcken (`SerialPortClient`), Single-Thread-Queue, Dedup + Retry.
+
+## Opcodes (`MethodCode`, observed)
+| Opcode | Name | Zweck |
+|-------:|------|-------|
+| `0x20` | STATUS_SET  | Status-Abo/Poll (dedup, kein Retry) |
+| `0x21` | STATUS_DATA | **Status-Telemetrie** (24-B-Payload, s.u.) |
+| `0x22` | INFO_SET    | Geräteinfo abfragen (dedup) |
+| `0x23` | INFO_DATA   | Geräteinfo-Antwort |
+| `0x40` | IH_CONTROL_SET | Induktionsheizung steuern |
+| `0x41` | TEST_MOTOR_CONTROL_SET | Motor (Test) |
+| `0x42` | POT_LID_SET | Deckel/Topf |
+| `0x43` | SCREEN_SET  | Display |
+| `0x44` | LOW_POWER_SET | Energiesparen |
+| `0x45` | SYNC_TIME_SET | Uhrzeit synchronisieren |
+| `0x46`–`0x48` | UPGRADE_SET / RESET_SET / UPGRADE_MOTOR_SET | Firmware/Reset |
+| `0x49` | TEST_FAN_CONTROL_SET | Lüfter (Codes 0..4) |
+| `0x4A` | PROXIMITY_SET | Präsenz/Proximity |
+| `0x80` | **START_COOK_SET** | Kochen starten (Payload = CookProfile) |
+| `0x81` | PAUSE_COOK_SET | Pause |
+| `0x82` | STOP_COOK_SET | Stopp |
+| `0x83` | **CLEAR_WEIGHT_SET** | **Waage tarieren/nullen** |
+| `0x84` | NEXT_COOK_SET | nächste Phase |
+| `0x85` | PROCEED_COOK_SET | fortsetzen |
+| `0x86` | **RUN_COOK_DURATION_SET** | Dauer live setzen |
+| `0x87` | **RUN_COOK_TEMP_SET** | Temperatur live setzen |
+| `0x88` | **RUN_COOK_SPEED_SET** | Geschwindigkeit live setzen |
+| `0x89` | RUN_COOK_STRONG_SET | Turbo an |
+| `0x8A` | STOP_COOK_STRONG_SET | Turbo aus |
+| `0xE0`–`0xEB` | TEST_* | Werks-/Testmodus (nicht für Normalbetrieb) |
+
+Payload-Bytes der `RUN_COOK_*`-Setter (vermutlich 1–2 B Wert) und `CLEAR_WEIGHT_SET`: **TODO sniff**.
+
+## STATUS_DATA (`0x21`) Payload – 24 Bytes (observed)
+| Byte | Feld | Hinweis |
+|-----:|------|---------|
+| 0 | status | 0 standby, 1 cooking, 2 keep-warm, 3 pause, 6 sleep, 8 error, 9 check-cover, 10 strong/turbo, 11 finish |
+| 1 | phase index | aktuelle Phase |
+| 2 | IH status | Heizstatus |
+| 3 | IH gear | Heizstufe |
+| 4 | raw temp °C | Topfboden; App rundet auf 5er |
+| 6 | motor status | |
+| 7 | top open | 1 = offen |
+| 8 | pot present | 1 = Topf da |
+| 9 | screen angle | Display-Kippwinkel |
+| 10 | power mode | |
+| 11 | error code | 0..29 (s. `DeviceStatus.ERROR_*`), 254 = Port-Fehler |
+| 12–13 | motor rpm | u16 little-endian |
+| **14–15** | **Gewicht (g)** | u16 – **Live-Waage** |
+| 16–19 | duration | u32 |
+| 20–23 | time | u32 Unix-Sekunden |
+
+## CookProfile (Payload von `START_COOK_SET 0x80`, observed)
+Header (Bytes 0–27) + **15 Phasen × 12 Bytes** + CRC16 (big-endian) am Ende. Default-Blob: `CookProfile.DEF`.
+- [0] Header = `0x07` (erzwungen)
+- [3–6] Menü-/Rezept-ID (u32 big-endian)
+- [8–9] Gesamtdauer, [10–11] max, [12–13] min — Kodierung: Bit7 des ersten Bytes = Stundenflag
+  (gesetzt → `h=(b&0x7f)`, `min=b2`; sonst → `min=b`, `sec=b2`)
+- [18] recipe type
+- Pro Phase `i` (Basis `i*12`):
+  | Offset | Feld |
+  |-------:|------|
+  | +28 | Gewicht/Zugabe (Bit7 = limit-speed-Flag) |
+  | +29,+30 | Phasendauer (h:m / m:s wie oben) |
+  | +31 | migration temp |
+  | +32 | **Temperatur °C** |
+  | +33 | power, +34 power cycle, +35 power rate |
+  | +36 | **speed type** (0 stop, 1 vorwärts, **2 rückwärts**) |
+  | +37 | **speed magnitude** (reverse = negativ interpretiert) |
+  | +38 | motor cycle, +39 motor ratio |
+
+→ **Rückwärtslauf** = speed type 2 (ehem. offene Frage). **Live-Gewicht** = Status 14–15 (ehem. offen).
+**Lokaler Start** = `0x80` + CookProfile-Bytes (nicht der miIO-`recipe-command`-String).
+
+## Safety (Pflicht im eigenen Treiber – NICHT aus Rezeptdaten überschreibbar)
+Gemäß Projekt-Hartregeln beim Mappen ORF → Frames erzwingen: manuell max. 150 °C, Speed-Cap > 80 °C,
+Präsenzbestätigung vor Heiz-/Messerschritten. Der MCU meldet Fehler (Byte 11) – diese respektieren.
+
+## Offene Punkte (TODO: Live-Sniff `/dev/ttyS2` mit Root)
+- Exakte Payloads der `RUN_COOK_*`-Setter und `CLEAR_WEIGHT_SET`.
+- CRC-Endianness am RX bestätigen; Speed-Einheit/Max (Q4) am Gerät kalibrieren.
+- Reale Frames für Waage-Tara + manuellen Start gegen diese Doku verifizieren, bevor gegen echtes Gerät getestet wird.

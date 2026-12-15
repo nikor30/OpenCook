@@ -9,8 +9,10 @@ Fahrplan & Phasen: **KICKSTART.md**. Protokollwissen: **docs/protocol/xiaomi-c3o
 
 ## Status
 - Aktuelle Phase: 5/8 – Koch-Modus (Runner) läuft; Read-only-Webansicht, HA-Integration, Statistik. Phase 0 erledigt 2026-10-05
-- Offene Kernfragen: Q1 recipe-command-Format, Q3 Rückwärtslauf per API, Q4 Speed-Mapping, Q7 Live-Gewicht
-  (Details KICKSTART.md §1)
+- Offene Kernfragen GELÖST über die ttyS2-Protokollanalyse (docs/protocol/c3os-serial-ttyS2.md):
+  Q1 = lokaler Start ist START_COOK_SET 0x80 + CookProfile-Blob (nicht der miIO-recipe-command);
+  Q3 Rückwärtslauf = Phase speed type 2; Q7 Live-Gewicht = STATUS_DATA 0x21 Bytes 14–15 (g).
+  Rest-TODO nur noch per Live-Sniff: Q4 Speed-Einheit/Max kalibrieren, RUN_COOK_*/CLEAR_WEIGHT-Payloads.
 
 ## Harte Regeln
 - Niemals Tokens, `ssecurity`, Cloud-Credentials, Pcaps, APKs, JS-Bundles, Firmware oder Xiaomi/Cookidoo-Inhalte
@@ -94,3 +96,20 @@ python tools/prop_logger.py            # Properties live mitloggen (ENV: OC_DEVI
   Klick, schema.org-JSON-LD → Text → thermomix_text. Sperrliste `web.BLOCKED_DOMAINS` (Rezeptwelt, MixBuch, Cookidoo),
   robots.txt, keine privaten IPs (auch nach Redirects), max. 3 MB. httpx ist jetzt Laufzeit-Abhängigkeit.
   Fallstrick: aiter_bytes() liefert schon entpackte Daten – Content-Encoding nicht ins neue Response übernehmen.
+- 2026-12-15: WENDE – Lokale Steuerung IST möglich, nur nicht über miIO. Statisch belegt aus der Backup-APK
+  `com.chunmi.multicooker3`: die Koch-App schreibt selbst über **serielle Schnittstelle `/dev/ttyS2`** zum MCU.
+  Protokoll-Layer in klar dekompilierbarem Java: `com.chunmi.multicooker3.base.device.serial.{SerialPortClient,
+  ISerialPort,SerialFactory,CVTESerial,impl.AndroidSerialImpl}` + Befehls-Model `SerialBean`. Native Libs sind nur
+  dumme Pipes: `libserial_port.so` = Open-Source android-serialport-api (`Java_android_serialport_api_SerialPort_open`),
+  `libxy_serial_jni.so` = MediaTek-Style read/write-JNI. → Waage, „Manuelles Kochen", Heizen/Messer = genau diese
+  ttyS2-Frames. E6/E7 „geht nicht" galt nur für miIO. Clean-Room: Frame-Format aus der APK dokumentieren, eigenen
+  Encoder schreiben; mit Root `/dev/ttyS2` live mitlesen zum Validieren. Korrektur: `com.cvte.chunmi.service` ist
+  NICHT die UART-Bridge (keine .so, keine seriellen Strings) – frühere Annahme verworfen.
+- 2026-12-15: Protokoll statisch komplett rekonstruiert (jadx auf classes.dex der Backup-APK) →
+  **docs/protocol/c3os-serial-ttyS2.md** (Clean-Room). Frame `0x5A|index|method|len(u16 LE)|data|CRC16(CCITT,BE)`,
+  115200 8N1. Opcodes: STATUS 0x20/0x21, START_COOK 0x80 (+CookProfile), PAUSE/STOP 0x81/0x82,
+  CLEAR_WEIGHT 0x83 (Tara), RUN_COOK_DURATION/TEMP/SPEED 0x86/0x87/0x88, STRONG 0x89, IH 0x40.
+  STATUS-Payload 24 B (status, temp[4], rpm[12-13], Gewicht[14-15], errorcode[11] …). CookProfile = 15 Phasen×12 B
+  (temp +32, speed +37/dir +36, power, dauer, gewicht +28). Relevante Klassen: base/device/{serial,pack,common}
+  (PowerPack, MethodCode, CookProfile, DeviceStatus, SerialFactory). Nächster Schritt: Clean-Room-Treiber in
+  core/ + Validierung per Live-Sniff, sobald Gerät wach/NET-ADB wieder an.
