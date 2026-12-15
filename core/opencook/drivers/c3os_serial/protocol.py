@@ -301,6 +301,14 @@ class Phase:
     temp_c: int | None = None
     speed_level: int | None = None
     reverse: bool = False
+    # Motor-Sondermodi der App: speed type 3 = Intervall (Reinigung), 5 = Kneten. cycle/ratio gehen
+    # roh an den Motorcontroller (+38/+39, App-Default 10/10). None = normal.
+    motor_mode: int | None = None
+    motor_cycle: int = 10
+    motor_ratio: int = 10
+
+
+MOTOR_MODES = (3, 5)
 
 
 def build_program(phases: list[Phase]) -> bytes:
@@ -315,6 +323,10 @@ def build_program(phases: list[Phase]) -> bytes:
         _check_clamps(ph.temp_c, ph.speed_level)
         if ph.duration_s <= 0:
             raise ClampError("Phasendauer muss > 0 s sein")
+        if ph.motor_mode is not None and (ph.motor_mode not in MOTOR_MODES or ph.reverse):
+            raise ClampError(f"Motormodus {ph.motor_mode} unbekannt oder mit Rückwärtslauf")
+        if not (0 < ph.motor_cycle < 256 and 0 < ph.motor_ratio < 256):
+            raise ClampError("motor cycle/ratio 1–255")
     profile = CookProfile.default()
     profile.clear_phase_durations()
     for i, ph in enumerate(phases):
@@ -322,6 +334,10 @@ def build_program(phases: list[Phase]) -> bytes:
         profile.set_phase_temp(i, ph.temp_c or 0)
         level = ph.speed_level or 0
         profile.set_phase_speed(i, (-level if ph.reverse else level) * RAW_SPEED_PER_LEVEL)
+        if ph.motor_mode is not None and level:
+            profile._data[profile._phase(i, 8)] = ph.motor_mode  # +36 speed type
+        profile._data[profile._phase(i, 10)] = ph.motor_cycle  # +38
+        profile._data[profile._phase(i, 11)] = ph.motor_ratio  # +39
     profile.set_total_duration(sum(ph.duration_s for ph in phases))
     return profile.to_bytes()
 

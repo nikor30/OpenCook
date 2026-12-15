@@ -185,3 +185,24 @@ def test_program_clamps_every_phase() -> None:
         build_program([Phase(60, temp_c=50), Phase(60, temp_c=100, speed_level=10)])
     with pytest.raises(ClampError):
         build_program([Phase(10)] * 16)
+
+
+def test_motor_modes_set_speed_type_cycle_and_ratio() -> None:
+    from opencook.drivers.c3os_serial.protocol import _PHASE_BASE, Phase, build_program
+
+    blob = build_program(
+        [
+            Phase(30, speed_level=12, motor_mode=3, motor_cycle=6, motor_ratio=4),
+            Phase(30, speed_level=4),
+        ]
+    )
+    assert blob[_PHASE_BASE + 8 : _PHASE_BASE + 12] == bytes((3, 60, 6, 4))
+    assert blob[_PHASE_BASE + 12 + 8 : _PHASE_BASE + 12 + 12] == bytes((1, 20, 10, 10))
+    for bad in (
+        Phase(30, speed_level=4, motor_mode=4),
+        Phase(30, speed_level=4, motor_mode=5, reverse=True),
+        Phase(30, speed_level=4, motor_cycle=0),
+        Phase(30, temp_c=100, speed_level=14, motor_mode=3),
+    ):
+        with pytest.raises(ClampError):
+            build_program([bad])
