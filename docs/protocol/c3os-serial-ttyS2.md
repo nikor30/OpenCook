@@ -132,13 +132,19 @@ Präsenzbestätigung vor Heiz-/Messerschritten. Der MCU meldet Fehler (Byte 11) 
   danach `cooking`, `motor=1`. Mit nicht korrekt sitzendem Deckel: `status=8 error`, **errorcode 1 = Deckel**
   (MCU-eigene Verriegelungssperre, Motor läuft nicht). `STOP_COOK_SET` → standby.
 - Während des Laufs ohne Heizen: `ih_status=1`, `ih_gear=0`, Temperatur unverändert (ih_status 1 ≠ Heizen).
+- **Rückwärts** (speed type 2, roh −20) dreht sichtbar andersherum (Q3 live belegt).
+- **Heizen** (40 °C, 90 s, roh 10 = Stufe 1,0, ~0,5 l Wasser): nach Start ~5 s `status=9 check_cover`
+  (Verriegelung), dann `cooking`. 25 → 40 °C in ~35 s, danach Thermostat: `ih_gear` taktet 120/0 und hält 40 °C
+  (roh 39–41). Stufe 1,0 → 50–54 U/min, Stufe 2,0 → 113 U/min. `duration` (Bytes 16–19) zählt die **verstrichenen**
+  Sekunden hoch; am Ende `phase=8`, dann `finish` (11) → nach `STOP_COOK_SET` standby. Status-Antworten können
+  in der Verriegelungsphase mehrere Sekunden ausbleiben → Leser muss das tolerieren.
 - Fehlercodes (App `ErrorMessage`): 1 Deckel, 2 Topf fehlt, 3/4 Über-/Unterspannung, 5 Topfboden zu heiß,
   7 IGBT-Temp, 8 IGBT, 10 Topfboden-Sensor, 12 IH, 13/14 Deckelverriegelung links/rechts, 15 Flash,
   16–27 Motorregler (Strom/Spannung/Hall/Block/Temp/NTC/IGBT), 28 Schrittmotor, 29 Waage.
 
 ## Offene Punkte (brauchen aktuierende Live-Tests, mit Präsenz)
 - Exakte Payloads der `RUN_COOK_*`-Setter. (`CLEAR_WEIGHT_SET`: leer, belegt.)
-- Rückwärtslauf und Heizen live prüfen; Bedeutung von ih_status/ih_gear beim Heizen.
+- Höhere Temperaturen/Stufen und Turbo (STRONG) noch nicht live geprüft.
 
 ## Drehknopf (nicht über ttyS2)
 Der Drehknopf ist ein eigenes Kernel-Eingabegerät, unabhängig vom MCU: `/dev/input/event3` „EncodeKey"
