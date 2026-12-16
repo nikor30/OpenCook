@@ -9,7 +9,7 @@ Fahrplan & Phasen: **KICKSTART.md**. Protokollwissen: **docs/protocol/xiaomi-c3o
 
 ## Status
 - Aktuelle Phase: 5/8 – Koch-Modus (Runner) läuft; Geräte-Oberfläche mit lokaler Steuerung (Panel), HA-Fernsteuerung, Statistik. Phase 0 erledigt 2026-10-05
-- Rezept-Browser in der App fertig (2026-12-16), OpenCook ist Start-App auf Bimbi. Offen: Eierzeiten am echten Gerät auskochen, Musik-Kachel zeigt auf die Wohnzimmer-Soundbar (Nutzer wählt den Player).
+- Rezept-Browser in der App fertig (2026-12-16), Rezepte aus Mealie (CT 120), OpenCook ist Start-App auf Bimbi. Offen: Eierzeiten am echten Gerät auskochen, Musik-Kachel zeigt auf die Wohnzimmer-Soundbar (Nutzer wählt den Player).
 - Offene Kernfragen GELÖST über die ttyS2-Protokollanalyse (docs/protocol/c3os-serial-ttyS2.md):
   Q1 = lokaler Start ist START_COOK_SET 0x80 + CookProfile-Blob (nicht der miIO-recipe-command);
   Q3 Rückwärtslauf = Phase speed type 2; Q7 Live-Gewicht = STATUS_DATA 0x21 Bytes 14–15 (g).
@@ -262,3 +262,29 @@ PYTHONPATH=core python tools/android_vectors.py   # Testvektoren für den Kotlin
   Rolle (SDP-Einträge sind unabhängig vom Fragenden) → Radiosteuerung bleibt nur per IR. Nach BT-Neustart verbindet
   sich das Sony von selbst wieder.
 
+- 2026-12-16: Einstellungen in der App (`ui/Settings.kt`) mit Seiten Kacheln / Radio / Wecker / Gerät. Eigene Kacheln
+  ausblenden = Prefs `hidden`; HA-Kacheln schreibt die App per `PUT /api/settings {ha_entities}` in den Core (Suche über
+  `/api/home/entities`). Senderliste in Prefs `stations` (JSON, Standard `STATIONS`), Suche über radio-browser.info (nur
+  MP3/AAC ohne HLS). Radiowecker prüft alle 20 s die Uhr (`wakeDue`), startet nur, wenn kein Radio läuft; spielt dort, wo
+  der Ton gerade hingeht (das Sony lässt sich nicht aufwecken). Core: `ha_alerts` (Banner ohne Ton nach 60 s offen, hält
+  den Bildschirm wach) = `binary_sensor.kuhlschrank_door_open`; `ha_shopping` = `todo.shopping_list` (HA-Integration
+  „Shopping list“ am 16.12. angelegt), Rezeptseite schickt Zutaten per `POST /api/home/shopping`. Kühlschrank-Kacheln =
+  `sensor.kuhlschrank_fridge_temp`, `…_freezer_temp`, `switch.kuhlschrank_express_mode`. Die Core-Einstellungen liegen
+  seit dem PUT in `/var/lib/opencook-screen/config.json` (Vorrang vor den `OC_HA_*` der Unit).
+- 2026-12-16: „Auf Sony abspielen“ (Radio-Sheet) + Radiowecker rufen `Radio.toSpeaker()`: versteckte API
+  `BluetoothA2dp.connect` per Reflection (Android 10 lässt sie normalen Apps mit BLUETOOTH_ADMIN, im Log kommt
+  `A2dpService: connect()` an, keine SecurityException). Ziel = erstes gekoppeltes Audio-Gerät (SONY:CMT-X5CDB).
+  Ob das Sony aus dem Standby aufwacht, ist noch nicht beobachtet. Radio geht aus, wenn 45 min (`RADIO_ALONE_MS`) weder
+  Sensor (`present`) noch Berührung jemanden gemeldet hat; `present = null` zählt als anwesend.
+- 2026-12-16: Einsätze laut Xiaomi: **Schneebesen** (auf die Messer, Sahne/Eischnee, max. Stufe 5, sonst bricht er) und
+  **Klingenschutz/Mixerklingenabdeckung** (für Schmoren, Simmern, Sous-vide, Dämpfen; Zutaten werden nicht zerschnitten,
+  nur mit genug Flüssigkeit). App-Modi `whisk` (max. Stufe 5) und `gentle` (max. Stufe 1, Linkslauf) = manuelles Profil
+  byte-gleich, Deckel in `INSERT_MAX_SPEED` (Treiber prüft Start UND Nachstellen). Nach außen meldet die API sie als
+  `manual` (Core kennt nur manual/keep_warm/knead). Die Stock-App hat keinen eigenen Schneebesen-Modus.
+- 2026-12-16: Rezepte kommen aus **Mealie** (CT 120 auf pve-max2, http://192.168.10.50:9000, Gruppe `familie`, Nutzerentscheidung
+  „Mealie sammelt, OpenCook kocht“). `recipes/mealie.py` holt alle 5 min (`SYNC_EVERY_S`) geänderte Rezepte samt Bild
+  (`OC_MEALIE_URL` + `OC_MEALIE_TOKEN`, nur ENV; Tresor „Mealie API Token OpenCook“), ORF-id = Mealie-id, übersprungen
+  wenn `updated_at` ≥ `dateUpdated`, gelöscht wenn in Mealie weg (nur Zeilen mit Mealie-Origin). Maschinenschritte stehen im
+  Mealie-Schritttext in Thermomix-Schreibweise („5 Min./100°C/Linkslauf/Stufe 1“) und laufen durch `thermomix_text`;
+  Wiegen/Warten als Text „(200 g Mehl einwiegen)“/„(10 Min. warten)“. In OpenCook angelegte Rezepte bleiben lokal.
+  Einkaufsliste: HA-Integration Mealie → `ha_shopping = todo.mealie_einkaufsliste`.
