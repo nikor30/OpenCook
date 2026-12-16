@@ -22,6 +22,7 @@ class App : Application() {
     lateinit var control: Control
     lateinit var hub: Hub
     lateinit var panel: Panel
+    lateinit var radio: Radio
     private var api: Api? = null
     private val main = Handler(Looper.getMainLooper())
     private val tone by lazy { runCatching { ToneGenerator(AudioManager.STREAM_MUSIC, 90) }.getOrNull() }
@@ -36,6 +37,7 @@ class App : Application() {
         cooker = Cooker({ Link.open(link) })
         control = Control(cooker)
         hub = Hub { core }
+        radio = Radio(this)
         panel = Panel(this)
         cooker.onChange = { main.post(panel::sync) }
         control.onChange = { main.post(panel::sync) }

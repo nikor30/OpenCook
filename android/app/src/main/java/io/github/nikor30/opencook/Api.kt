@@ -11,6 +11,8 @@ import io.github.nikor30.opencook.driver.Job
 import org.json.JSONException
 import org.json.JSONObject
 import java.io.DataInputStream
+import java.net.HttpURLConnection
+import java.net.URL
 import java.time.Instant
 
 /**
@@ -36,6 +38,7 @@ class Api(port: Int, private val control: Control) : NanoHTTPD(port) {
     private fun route(s: IHTTPSession): Response {
         val path = s.uri.trimEnd('/')
         if (s.method == Method.GET) {
+            if (path.startsWith("/radio/")) return radio(s, path.removePrefix("/radio/").toIntOrNull())
             return when (path) {
                 "/api/state" -> json(stateJson(cooker.state))
                 "/api/control" -> view()
@@ -63,6 +66,21 @@ class Api(port: Int, private val control: Control) : NanoHTTPD(port) {
             "DELETE /api/control/message" -> view { control.dismiss() }
             else -> error(Response.Status.NOT_FOUND, "Nicht gefunden.")
         }
+    }
+
+    /**
+     * The cooker's own media player speaks only old TLS, which radio servers refuse: the app fetches the
+     * stream with Android's network stack and hands it on in plain HTTP, only to the cooker itself.
+     */
+    private fun radio(s: IHTTPSession, index: Int?): Response {
+        if (s.remoteIpAddress != "127.0.0.1") return error(Response.Status.FORBIDDEN, "Nur für das Gerät selbst.")
+        val station = index?.let { STATIONS.getOrNull(it) } ?: return error(Response.Status.NOT_FOUND, "Nicht gefunden.")
+        val connection = URL(station.url).openConnection() as HttpURLConnection
+        connection.connectTimeout = 10_000
+        connection.readTimeout = 15_000 // a stalled stream ends here, and the player connects again
+        connection.setRequestProperty("User-Agent", "OpenCook")
+        if (connection.responseCode != 200) return error(Response.Status.BAD_REQUEST, "Sender antwortet nicht.")
+        return newChunkedResponse(Response.Status.OK, connection.contentType ?: "audio/mpeg", connection.inputStream)
     }
 
     private fun body(s: IHTTPSession): JSONObject {

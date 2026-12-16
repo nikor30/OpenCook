@@ -119,9 +119,11 @@ class Panel(private val app: App) {
     var cookOpen by mutableStateOf(false)
     var settingsOpen by mutableStateOf(false)
 
-    /** The small sheets: "timer", "scale", "music" or "recipes". */
+    /** The small sheets: "timer", "scale", "music", "radio" or "recipes". */
     var tool by mutableStateOf<String?>(null)
         private set
+
+    val radio get() = app.radio
 
     fun open(what: String?) {
         tool = what
@@ -714,6 +716,7 @@ class Panel(private val app: App) {
     private fun turner(id: String): ((Int) -> Unit)? = when (id) {
         "timer-dial" -> ::timerStep
         "music-volume" -> { delta -> volumeStep(delta) }
+        "radio-volume" -> { delta -> app.radio.volumeStep(delta) }
         "recipe-text" -> { delta -> recipeTurn += delta }
         else -> param(id)?.let { p -> { delta -> step(p, delta) } }
     }
@@ -756,11 +759,11 @@ class Panel(private val app: App) {
 
     private companion object {
         val ACTIONS = setOf("start", "pause", "resume", "stop", "ok", "timer-go", "eggs-go", "recipe-cook")
-        val WRAP = setOf("cook", "timer", "music")
+        val WRAP = setOf("cook", "timer", "music", "radio")
         val FIRST = mapOf(
             "confirm" to "no", "alarm" to "alarm-ok", "door" to "door-close", "settings" to "close-settings",
             "cook" to "time", "timer" to "timer-dial", "scale" to "scale-zero", "music" to "music-volume", "home" to "cook",
-            "recipes" to "recipe:0",
+            "recipes" to "recipe:0", "radio" to "radio-volume",
         )
     }
 }

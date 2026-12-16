@@ -116,6 +116,7 @@ fun PanelScreen(panel: Panel) {
                 when (tool) {
                     "scale" -> ScaleSheet(panel, it)
                     "music" -> MusicSheet(panel, it)
+                    "radio" -> RadioSheet(panel, it)
                     "recipes" -> RecipesSheet(panel, it)
                     else -> TimerSheet(panel, it)
                 }
@@ -150,6 +151,7 @@ private fun Home(panel: Panel, modifier: Modifier) {
     val cells = buildList<@Composable (Modifier) -> Unit> {
         add { ScaleTile(panel, it) }
         add { TimerTile(panel, it) }
+        add { RadioTile(panel, it) }
         if (panel.serverSet) add { RecipesTile(panel, it) }
         home?.door?.let { door -> add { DoorTile(panel, door.name, it) } }
         tiles.forEach { tile -> add { TileCard(panel, tile, it) } }
@@ -295,6 +297,19 @@ private fun TimerTile(panel: Panel, modifier: Modifier) {
             TileText("timer", Color(0xFFE07A00), panel.timerName.ifEmpty { "Timer" }, clock(left), reading = true, lit = true)
         } else {
             TileText("timer", C.dim, "Timer", "Eier, Tee, Nudeln …", reading = false)
+        }
+    }
+}
+
+@Composable
+private fun RadioTile(panel: Panel, modifier: Modifier) {
+    val radio = panel.radio
+    val station = radio.station
+    TileFrame("tile:radio", modifier, { panel.open("radio") }, lit = station != null) {
+        if (station != null) {
+            TileText("speaker", Color(0xFFE07A00), "Radio", if (radio.sounding) station.name else "${station.name} …", reading = false, lit = true)
+        } else {
+            TileText("speaker", C.dim, "Radio", "Sender wählen", reading = false)
         }
     }
 }

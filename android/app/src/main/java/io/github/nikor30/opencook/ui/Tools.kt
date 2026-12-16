@@ -39,10 +39,11 @@ import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.unit.dp
 import io.github.nikor30.opencook.RecipeCard
 import io.github.nikor30.opencook.RecipeDetail
+import io.github.nikor30.opencook.STATIONS
 import kotlin.math.abs
 import kotlin.math.roundToInt
 
-// The small sheets around cooking: the kitchen timer, eggs in the pot, the scale, music, the door, the recipes.
+// The small sheets around cooking: the kitchen timer, eggs in the pot, the scale, music, radio, the door, the recipes.
 
 // ---------------------------------------------------------------- timer and eggs
 
@@ -225,6 +226,53 @@ fun ColumnScope.MusicSheet(panel: Panel, grab: Modifier) {
     }
     Label(
         if (panel.adjusting) "Knopf drehen stellt die Lautstärke  ·  drücken geht weiter" else "",
+        16, Modifier.fillMaxWidth().padding(top = 12.dp, bottom = 28.dp), C.faint, align = TextAlign.Center,
+    )
+}
+
+// ---------------------------------------------------------------- radio
+
+/** Internet radio from the cooker's own speaker: a station, play or stop, and the volume on the knob. */
+@Composable
+fun ColumnScope.RadioSheet(panel: Panel, grab: Modifier) {
+    val radio = panel.radio
+    val playing = radio.station
+    Header("Radio", "close-tool", grab) { panel.open(null) }
+    Column(Modifier.weight(1f).fillMaxWidth(), Arrangement.spacedBy(12.dp)) {
+        STATIONS.chunked(3).forEach { row ->
+            Row(Modifier.weight(1f).fillMaxWidth(), Arrangement.spacedBy(12.dp)) {
+                row.forEach { station ->
+                    val on = playing === station
+                    val state = if (!on) "" else if (radio.sounding) "läuft" else "verbindet …"
+                    Choice("station:${station.name}", station.name, state, on, true, Modifier.weight(1f).fillMaxHeight()) {
+                        if (on) radio.stop() else radio.play(station)
+                    }
+                }
+                repeat(3 - row.size) { Spacer(Modifier.weight(1f)) }
+            }
+        }
+    }
+    val wide = Modifier.padding(top = 20.dp).fillMaxWidth().height(88.dp)
+    if (playing != null) {
+        Action("radio-go", "Aus", C.raised, C.text, wide, onClick = radio::stop)
+    } else {
+        Label("Sender antippen oder mit dem Knopf wählen", 16, wide.padding(top = 32.dp), C.faint, align = TextAlign.Center)
+    }
+    val on = panel.ring && panel.focus == "radio-volume"
+    Row(
+        Modifier.padding(top = 20.dp).fillMaxWidth().height(88.dp).then(spot("radio-volume"))
+            .glass(if (on) C.high else C.low, CircleShape).padding(horizontal = 12.dp),
+        Arrangement.spacedBy(12.dp), Alignment.CenterVertically,
+    ) {
+        Target("radio-quieter", { radio.volumeStep(-1) }, Modifier.size(64.dp), shape = CircleShape) { Icon("minus") }
+        Column(Modifier.weight(1f)) {
+            Label("Lautstärke  ${(radio.volume * 100).roundToInt()} %", 16, color = C.dim)
+            Bar(radio.volume, C.accent, Modifier.padding(top = 8.dp))
+        }
+        Target("radio-louder", { radio.volumeStep(1) }, Modifier.size(64.dp), shape = CircleShape) { Icon("plus") }
+    }
+    Label(
+        if (panel.adjusting) "Knopf drehen stellt die Lautstärke  ·  drücken geht zu den Sendern" else "",
         16, Modifier.fillMaxWidth().padding(top = 12.dp, bottom = 28.dp), C.faint, align = TextAlign.Center,
     )
 }

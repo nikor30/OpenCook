@@ -229,4 +229,10 @@ PYTHONPATH=core python tools/android_vectors.py   # Testvektoren für den Kotlin
   退出 schließt sie nur. Zweiter Weg: Tipp-Geste in den Ecken (`SystemGesturesPointerEventListener.CvteTriggerBackdoor`,
   Log-Tag `lzq_backdoor`). Die App kann das fremde Fenster nicht entfernen → Bimbi ins normale WLAN, Netz-ADB braucht
   den Werksnamen dank `persist.adb.tcp.port` nicht mehr. Analyse (jadx/dexdump) liegt in `research/private/`.
+- 2026-12-16: Radio in der App (`Radio.kt`, Senderliste `STATIONS`, Kachel + `RadioSheet`). Der Android-MediaPlayer
+  ist auf Bimbi Allwinners `awplayer` mit eigenem, altem TLS → `TLSV1_ALERT_PROTOCOL_VERSION` bei allen HTTPS-Sendern.
+  Lösung: die App holt den Strom selbst (HttpURLConnection) und reicht ihn über `GET /radio/<n>` der eigenen API
+  (nur 127.0.0.1, nur Listen-Sender) als HTTP an den Player. Alle 12 Sender live geprüft. Lautstärke = STREAM_MUSIC
+  (0–15, Standard 9). Fallstrick: nach `am force-stop` startet Android die Start-App selbst, `am start` liefert dann
+  nur `onNewIntent` (wirkt trotzdem, Prefs prüfen).
 
