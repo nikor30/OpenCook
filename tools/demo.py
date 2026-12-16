@@ -42,8 +42,6 @@ def entities() -> dict[str, dict[str, object]]:
             "state": "on",
             "attributes": {"friendly_name": "Küche", "brightness": 204},
         },
-        "light.esstisch": {"state": "off", "attributes": {"friendly_name": "Esstisch"}},
-        "switch.dunstabzug": {"state": "off", "attributes": {"friendly_name": "Dunstabzug"}},
         "sensor.aussen": {
             "state": "4.3",
             "attributes": {
@@ -81,13 +79,6 @@ def entities() -> dict[str, dict[str, object]]:
                 "message": "Restmüll",
                 "start_time": tomorrow,
                 "all_day": True,
-            },
-        },
-        "timer.eier": {
-            "state": "active",
-            "attributes": {
-                "friendly_name": "Eier",
-                "finishes_at": (datetime.now(UTC) + timedelta(minutes=6)).isoformat(),
             },
         },
         "scene.abendessen": {
