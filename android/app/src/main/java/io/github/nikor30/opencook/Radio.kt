@@ -33,9 +33,8 @@ class Station(val name: String, val url: String, val art: String)
 // shortcut: a fixed list, checked 2026-12-16; when the household wants its own stations, serve them from the core.
 // The logos stay on the stations' servers; the cooker fetches each once and keeps it (not in the repo: trademarks).
 val STATIONS = listOf(
-    Station("Deutschlandfunk", "https://st01.sslstream.dlf.de/dlf/01/128/mp3/stream.mp3", "https://www.deutschlandfunk.de/static/img/deutschlandfunk/icons/apple-touch-icon-128x128.png"),
-    Station("DLF Kultur", "https://st02.sslstream.dlf.de/dlf/02/128/mp3/stream.mp3", "https://www.deutschlandfunkkultur.de/static/img/deutschlandfunk_kultur/icons/apple-touch-icon-128x128.png"),
-    Station("hr1", "https://dispatcher.rndfnk.com/hr/hr1/live/mp3/high", "https://www.hr1.de/favicon.png"),
+    Station("Radio Zlín", "https://ice.radia.cz/radiozlin128.mp3", "https://hitradiozlin.cz/design/favicons/ms-icon-310x310.png"),
+    Station("Frekvence 1", "https://playerservices.streamtheworld.com/api/livestream-redirect/FREKVENCE1.mp3", "https://www.frekvence1.cz/img/favicons/apple-touch-icon.png"),
     Station("hr3", "https://dispatcher.rndfnk.com/hr/hr3/live/mp3/high", "https://www.hr3.de/favicon.png"),
     Station("FFH", "https://mp3.ffh.de/radioffh/hqlivestream.mp3", "https://www.ffh.de/android-icon.png"),
     Station("SWR3", "https://liveradio.swr.de/sw282p3/swr3/play.mp3", "https://swr3.de/assets/swr3/icons/apple-touch-icon.png"),

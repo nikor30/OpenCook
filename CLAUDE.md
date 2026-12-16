@@ -233,7 +233,8 @@ PYTHONPATH=core python tools/android_vectors.py   # Testvektoren für den Kotlin
   ist auf Bimbi Allwinners `awplayer` mit eigenem, altem TLS → `TLSV1_ALERT_PROTOCOL_VERSION` bei allen HTTPS-Sendern.
   Lösung: die App holt den Strom selbst (HttpURLConnection) und reicht ihn über `GET /radio/<n>` der eigenen API
   (nur 127.0.0.1, nur Listen-Sender) als HTTP an den Player. Alle 12 Sender live geprüft. Lautstärke = STREAM_MUSIC
-  (0–15, Standard 9). Fallstrick: nach `am force-stop` startet Android die Start-App selbst, `am start` liefert dann
+  (0–15, Standard 9). Seit 2026-12-16 abends 11 Sender: DLF, DLF Kultur, hr1 raus, Radio Zlín (Hitradio Zlín) und
+  Frekvence 1 rein (Nutzerwunsch, beide über das Relay geprüft). Fallstrick: nach `am force-stop` startet Android die Start-App selbst, `am start` liefert dann
   nur `onNewIntent` (wirkt trotzdem, Prefs prüfen).
 - 2026-12-16: Radio-Titel kommen aus den ICY-Metadaten (alle 12 Sender senden `StreamTitle`): die Relay-Route fragt mit
   `Icy-MetaData: 1` und filtert die Blöcke per `IcyStream` aus dem Ton (sonst knackt der Player). Cover: iTunes-Suche
