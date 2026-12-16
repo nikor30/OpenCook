@@ -116,6 +116,7 @@ fun PanelScreen(panel: Panel) {
                 when (tool) {
                     "scale" -> ScaleSheet(panel, it)
                     "music" -> MusicSheet(panel, it)
+                    "recipes" -> RecipesSheet(panel, it)
                     else -> TimerSheet(panel, it)
                 }
             }
@@ -149,6 +150,7 @@ private fun Home(panel: Panel, modifier: Modifier) {
     val cells = buildList<@Composable (Modifier) -> Unit> {
         add { ScaleTile(panel, it) }
         add { TimerTile(panel, it) }
+        if (panel.serverSet) add { RecipesTile(panel, it) }
         home?.door?.let { door -> add { DoorTile(panel, door.name, it) } }
         tiles.forEach { tile -> add { TileCard(panel, tile, it) } }
     }
@@ -294,6 +296,13 @@ private fun TimerTile(panel: Panel, modifier: Modifier) {
         } else {
             TileText("timer", C.dim, "Timer", "Eier, Tee, Nudeln …", reading = false)
         }
+    }
+}
+
+@Composable
+private fun RecipesTile(panel: Panel, modifier: Modifier) {
+    TileFrame("tile:recipes", modifier, panel::openRecipes) {
+        TileText("recipes", C.dim, "Rezepte", panel.step?.takeIf { !it.finished }?.recipe ?: "Aussuchen und kochen", reading = false)
     }
 }
 

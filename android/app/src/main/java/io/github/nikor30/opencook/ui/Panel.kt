@@ -11,6 +11,8 @@ import androidx.compose.runtime.mutableIntStateOf
 import androidx.compose.runtime.mutableLongStateOf
 import androidx.compose.runtime.mutableStateMapOf
 import androidx.compose.runtime.mutableStateOf
+import io.github.nikor30.opencook.RecipeDetail
+import io.github.nikor30.opencook.RecipeCard
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.graphics.ImageBitmap
 import androidx.compose.ui.graphics.asImageBitmap
@@ -117,7 +119,7 @@ class Panel(private val app: App) {
     var cookOpen by mutableStateOf(false)
     var settingsOpen by mutableStateOf(false)
 
-    /** The small sheets: "timer", "scale" or "music". */
+    /** The small sheets: "timer", "scale", "music" or "recipes". */
     var tool by mutableStateOf<String?>(null)
         private set
 
@@ -462,6 +464,75 @@ class Panel(private val app: App) {
         volumeTo((volume ?: return) + delta * 0.04f)
     }
 
+    // ---------- the recipes on the server ----------
+
+    var recipes by mutableStateOf<List<RecipeCard>?>(null) // null: not fetched yet
+        private set
+    var recipe by mutableStateOf<RecipeDetail?>(null) // the one that is open
+    var recipeProblem by mutableStateOf<String?>(null)
+        private set
+    val pictures = mutableStateMapOf<String, ImageBitmap>()
+    var recipeTurn by mutableStateOf(0) // the knob leafs through an open recipe
+        private set
+
+    fun openRecipes() {
+        recipe = null
+        recipeProblem = null
+        open("recipes")
+        net.execute {
+            val found = runCatching { app.hub.recipes() }
+            main.post {
+                recipes = found.getOrNull() ?: emptyList()
+                recipeProblem = found.exceptionOrNull()?.let { "Die Rezepte sind gerade nicht erreichbar." }
+            }
+            found.getOrNull()?.filter { it.image && it.id !in pictures }?.forEach { card ->
+                val picture = runCatching { small(app.hub.recipeImage(card.id)) }.getOrNull()
+                if (picture != null) main.post { pictures[card.id] = picture }
+            }
+        }
+    }
+
+    // A photo from a phone is far larger than this screen; decoded whole, a dozen would fill the memory.
+    private fun small(data: ByteArray): ImageBitmap {
+        val size = BitmapFactory.Options().apply { inJustDecodeBounds = true }
+        BitmapFactory.decodeByteArray(data, 0, data.size, size)
+        val options = BitmapFactory.Options().apply { inSampleSize = maxOf(1, size.outWidth / 800) }
+        return BitmapFactory.decodeByteArray(data, 0, data.size, options).asImageBitmap()
+    }
+
+    fun showRecipe(card: RecipeCard) {
+        recipeProblem = null
+        net.execute {
+            val found = runCatching { app.hub.recipe(card) }
+            main.post {
+                recipe = found.getOrNull()
+                if (ring && recipe != null) focus = "recipe-text" // the knob now leafs through it
+                recipeProblem = found.exceptionOrNull()?.message ?: found.getOrNull()?.problems?.joinToString(" ")?.ifBlank { null }
+            }
+        }
+    }
+
+    fun cookRecipe() {
+        val id = recipe?.card?.id ?: return
+        net.execute {
+            val started = runCatching { app.hub.cook(id) }
+            main.post {
+                recipeProblem = started.exceptionOrNull()?.message
+                if (started.isSuccess) {
+                    open(null) // the home screen now shows the first step
+                    refresh()
+                }
+            }
+        }
+    }
+
+    fun endRecipe() {
+        net.execute {
+            runCatching { app.hub.endCook() }
+            main.post(::refresh)
+        }
+    }
+
     var doorOpen by mutableStateOf(false)
         private set
     var doorImage by mutableStateOf<ImageBitmap?>(null)
@@ -643,6 +714,7 @@ class Panel(private val app: App) {
     private fun turner(id: String): ((Int) -> Unit)? = when (id) {
         "timer-dial" -> ::timerStep
         "music-volume" -> { delta -> volumeStep(delta) }
+        "recipe-text" -> { delta -> recipeTurn += delta }
         else -> param(id)?.let { p -> { delta -> step(p, delta) } }
     }
 
@@ -683,11 +755,12 @@ class Panel(private val app: App) {
     }
 
     private companion object {
-        val ACTIONS = setOf("start", "pause", "resume", "stop", "ok", "timer-go", "eggs-go")
+        val ACTIONS = setOf("start", "pause", "resume", "stop", "ok", "timer-go", "eggs-go", "recipe-cook")
         val WRAP = setOf("cook", "timer", "music")
         val FIRST = mapOf(
             "confirm" to "no", "alarm" to "alarm-ok", "door" to "door-close", "settings" to "close-settings",
             "cook" to "time", "timer" to "timer-dial", "scale" to "scale-zero", "music" to "music-volume", "home" to "cook",
+            "recipes" to "recipe:0",
         )
     }
 }

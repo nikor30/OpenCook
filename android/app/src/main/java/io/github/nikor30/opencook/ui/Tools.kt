@@ -3,6 +3,7 @@ package io.github.nikor30.opencook.ui
 import androidx.compose.foundation.Image
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
+import androidx.compose.foundation.gestures.animateScrollBy
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
@@ -16,10 +17,14 @@ import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.sizeIn
+import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
+import androidx.compose.foundation.verticalScroll
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableIntStateOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
@@ -28,13 +33,16 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.layout.ContentScale
+import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.unit.dp
+import io.github.nikor30.opencook.RecipeCard
+import io.github.nikor30.opencook.RecipeDetail
 import kotlin.math.abs
 import kotlin.math.roundToInt
 
-// The small sheets around cooking: the kitchen timer, eggs in the pot, the scale, music, the door.
+// The small sheets around cooking: the kitchen timer, eggs in the pot, the scale, music, the door, the recipes.
 
 // ---------------------------------------------------------------- timer and eggs
 
@@ -237,4 +245,133 @@ fun DoorSheet(panel: Panel) {
         Box(frame.background(C.raised), Alignment.Center) { Label("Das Bild wird geholt …", 20, color = C.dim) }
     }
     Action("door-close", "Schließen", C.raised, C.text, Modifier.padding(top = 24.dp, bottom = 28.dp).fillMaxWidth().height(88.dp), onClick = panel::closeDoor)
+}
+
+// ---------------------------------------------------------------- recipes
+
+private val CARD_HEIGHT = 252.dp
+private const val KNOB_SCROLL_PX = 220f // one notch of the knob while reading a recipe
+
+private fun about(card: RecipeCard) = listOfNotNull(
+    if (card.minutes > 0) "${card.minutes} min" else null,
+    card.servings?.let { if (it == 1) "1 Portion" else "$it Portionen" },
+    if (card.steps == 1) "1 Schritt" else "${card.steps} Schritte",
+).joinToString("  ·  ")
+
+/** The household's own recipes from the OpenCook server: pick one, read it, cook it step by step. */
+@Composable
+fun ColumnScope.RecipesSheet(panel: Panel, grab: Modifier) {
+    val open = panel.recipe
+    Header(open?.card?.title ?: "Rezepte", "close-tool", grab) { panel.open(null) }
+    if (open != null) RecipePage(panel, open) else RecipeList(panel)
+}
+
+@Composable
+private fun ColumnScope.RecipeList(panel: Panel) {
+    val cards = panel.recipes
+    val running = panel.step?.takeIf { !it.finished }
+    if (running != null) {
+        Row(
+            Modifier.padding(bottom = 12.dp).fillMaxWidth().glass(C.low, RoundedCornerShape(28.dp)).padding(16.dp),
+            Arrangement.spacedBy(16.dp), Alignment.CenterVertically,
+        ) {
+            Column(Modifier.weight(1f)) {
+                Label("Wird gerade gekocht", 14, color = C.dim)
+                Label("${running.recipe}  ·  Schritt ${running.index + 1} von ${running.count}", 20, weight = FontWeight.Medium)
+            }
+            Target("recipe-end", panel::endRecipe, Modifier.height(56.dp), shape = CircleShape) {
+                Label("Beenden", 16, Modifier.padding(horizontal = 24.dp), weight = FontWeight.Medium)
+            }
+        }
+    }
+    val problem = panel.recipeProblem
+    when {
+        cards == null -> Note("Die Rezepte werden geholt …")
+        cards.isEmpty() -> Note(problem ?: "Noch keine Rezepte. Neue Rezepte legst du im Browser am OpenCook-Server an.")
+        else -> {
+            val scroll = rememberScrollState()
+            // The knob walks from card to card; the list follows it.
+            val at = cards.indices.firstOrNull { panel.ring && panel.focus == "recipe:$it" }
+            val rowPx = with(LocalDensity.current) { (CARD_HEIGHT + 12.dp).roundToPx() }
+            LaunchedEffect(at) { if (at != null) scroll.animateScrollTo(((at / 2 - 1) * rowPx).coerceAtLeast(0)) } // one row stays visible above
+            Column(Modifier.weight(1f).fillMaxWidth().verticalScroll(scroll), Arrangement.spacedBy(12.dp)) {
+                cards.chunked(2).forEachIndexed { row, pair ->
+                    Row(Modifier.fillMaxWidth().height(CARD_HEIGHT), Arrangement.spacedBy(12.dp)) {
+                        pair.forEachIndexed { i, card -> Card(panel, "recipe:${row * 2 + i}", card, Modifier.weight(1f).fillMaxHeight()) }
+                        if (pair.size == 1) Spacer(Modifier.weight(1f))
+                    }
+                }
+                Spacer(Modifier.height(16.dp))
+            }
+            Label(
+                if (panel.ring) "Knopf drehen wählt  ·  drücken öffnet das Rezept" else "Rezept antippen oder den Knopf drehen",
+                16, Modifier.fillMaxWidth().padding(top = 12.dp, bottom = 28.dp), C.faint, align = TextAlign.Center,
+            )
+        }
+    }
+}
+
+@Composable
+private fun ColumnScope.Note(text: String) {
+    Box(Modifier.weight(1f).fillMaxWidth().padding(horizontal = 40.dp), Alignment.Center) {
+        Label(text, 24, color = C.dim, lines = 4, align = TextAlign.Center)
+    }
+}
+
+@Composable
+private fun Card(panel: Panel, id: String, card: RecipeCard, modifier: Modifier) {
+    val shape = RoundedCornerShape(28.dp)
+    Target(id, { panel.showRecipe(card) }, modifier, shape = shape, align = Alignment.TopStart) {
+        Column {
+            val frame = Modifier.fillMaxWidth().height(156.dp).clip(RoundedCornerShape(topStart = 28.dp, topEnd = 28.dp))
+            val picture = panel.pictures[card.id]
+            if (picture != null) {
+                Image(picture, null, frame, contentScale = ContentScale.Crop)
+            } else {
+                Box(frame.background(C.low), Alignment.Center) { Icon("recipes", color = C.faint, size = 56.dp) }
+            }
+            Label(card.title, 20, Modifier.padding(start = 16.dp, end = 16.dp, top = 12.dp), weight = FontWeight.Medium, lines = 2)
+            Label(about(card), 14, Modifier.padding(horizontal = 16.dp), C.dim)
+        }
+    }
+}
+
+@Composable
+private fun ColumnScope.RecipePage(panel: Panel, recipe: RecipeDetail) {
+    val scroll = rememberScrollState()
+    var turned by remember { mutableIntStateOf(panel.recipeTurn) }
+    LaunchedEffect(panel.recipeTurn) {
+        val by = panel.recipeTurn - turned
+        turned = panel.recipeTurn
+        if (by != 0) scroll.animateScrollBy(by * KNOB_SCROLL_PX)
+    }
+    Column(Modifier.weight(1f).fillMaxWidth().then(spot("recipe-text")).verticalScroll(scroll)) {
+        panel.pictures[recipe.card.id]?.let {
+            Image(it, null, Modifier.fillMaxWidth().aspectRatio(16f / 9f).clip(RoundedCornerShape(28.dp)), contentScale = ContentScale.Crop)
+        }
+        Label(about(recipe.card), 16, Modifier.padding(top = 16.dp, start = 4.dp), C.dim)
+        if (recipe.ingredients.isNotEmpty()) {
+            Label("Zutaten", 24, Modifier.padding(top = 20.dp, start = 4.dp, bottom = 8.dp), weight = FontWeight.Medium)
+            Column(Modifier.fillMaxWidth().glass(C.low, RoundedCornerShape(28.dp)).padding(horizontal = 20.dp, vertical = 12.dp)) {
+                recipe.ingredients.forEach { Label(it, 20, Modifier.padding(vertical = 4.dp), lines = 2) }
+            }
+        }
+        Label("Zubereitung", 24, Modifier.padding(top = 20.dp, start = 4.dp, bottom = 8.dp), weight = FontWeight.Medium)
+        recipe.steps.forEachIndexed { i, text ->
+            Row(Modifier.padding(bottom = 12.dp).fillMaxWidth().glass(C.low, RoundedCornerShape(28.dp)).padding(20.dp), Arrangement.spacedBy(16.dp)) {
+                Box(Modifier.size(40.dp).background(C.raised, CircleShape), Alignment.Center) { Label("${i + 1}", 20, weight = FontWeight.SemiBold) }
+                Label(text, 20, Modifier.weight(1f), lines = 12)
+            }
+        }
+    }
+    val running = panel.step?.takeIf { !it.finished }
+    val problem = panel.recipeProblem ?: running?.let { "Gerade wird „${it.recipe}“ gekocht." }
+    Label(
+        problem ?: if (panel.adjusting) "Knopf drehen blättert  ·  drücken geht zu „Kochen“" else "Der Topf führt dich Schritt für Schritt durch das Rezept",
+        16, Modifier.fillMaxWidth().padding(vertical = 12.dp), if (problem != null) C.text else C.faint, lines = 3, align = TextAlign.Center,
+    )
+    Row(Modifier.padding(bottom = 28.dp).fillMaxWidth().height(88.dp), Arrangement.spacedBy(12.dp)) {
+        Action("recipe-back", "Zurück", C.raised, C.text, Modifier.weight(1f).fillMaxHeight()) { panel.recipe = null }
+        Action("recipe-cook", "Kochen", C.ok, C.ink, Modifier.weight(1.6f).fillMaxHeight(), running == null && recipe.problems.isEmpty(), panel::cookRecipe)
+    }
 }

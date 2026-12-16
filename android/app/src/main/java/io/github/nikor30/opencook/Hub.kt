@@ -1,6 +1,7 @@
 package io.github.nikor30.opencook
 
 import io.github.nikor30.opencook.driver.Job
+import org.json.JSONArray
 import org.json.JSONObject
 import java.net.HttpURLConnection
 import java.net.URL
@@ -26,6 +27,12 @@ class Door(val name: String, val ringing: Boolean, val rung: String?)
 
 /** [present]: a sensor says someone is in the kitchen; null when no sensor can tell. */
 class HomeData(val weather: Tile?, val tiles: List<Tile>, val door: Door? = null, val present: Boolean? = null)
+
+/** A recipe as the list shows it. */
+class RecipeCard(val id: String, val title: String, val steps: Int, val minutes: Int, val servings: Int?, val image: Boolean)
+
+/** A recipe to read through before cooking; [problems]: why this cooker cannot cook it. */
+class RecipeDetail(val card: RecipeCard, val ingredients: List<String>, val steps: List<String>, val problems: List<String>)
 
 /** The current step of the recipe that the core's cook mode is walking through. */
 class RecipeStep(
@@ -62,7 +69,11 @@ class Hub(private val base: () -> String) {
                 connection.setRequestProperty("Content-Type", "application/json")
                 connection.outputStream.use { it.write(body.toString().toByteArray()) }
             }
-            if (connection.responseCode >= 400) error("HTTP ${connection.responseCode}")
+            if (connection.responseCode >= 400) {
+                // The server says in plain words what is wrong; show that instead of a number.
+                val said = runCatching { JSONObject(String(connection.errorStream.readBytes())).optString("detail") }.getOrNull()
+                error(said?.takeIf { it.isNotBlank() && !it.startsWith("[") } ?: "HTTP ${connection.responseCode}")
+            }
             return connection.inputStream.use { it.readBytes() }
         } finally {
             connection.disconnect()
@@ -110,6 +121,48 @@ class Hub(private val base: () -> String) {
         call("/api/home/press", "POST", JSONObject().put("entity_id", entityId))
     }
 
+    fun recipes(): List<RecipeCard> {
+        val list = JSONArray(call("/api/recipes"))
+        return (0 until list.length()).map { card(list.getJSONObject(it)) }
+    }
+
+    private fun card(r: JSONObject, steps: Int = r.optInt("steps"), seconds: Int = r.optInt("duration_s"), image: Boolean = r.optBoolean("image")) = RecipeCard(
+        id = r.getString("id"),
+        title = r.optString("title"),
+        steps = steps,
+        minutes = (seconds + 59) / 60,
+        servings = if (r.isNull("servings")) null else r.optInt("servings"),
+        image = image,
+    )
+
+    fun recipe(from: RecipeCard): RecipeDetail {
+        val out = JSONObject(call("/api/recipes/${from.id}"))
+        val recipe = out.getJSONObject("recipe")
+        val ingredients = recipe.optJSONArray("ingredients")
+        val steps = recipe.getJSONArray("steps")
+        val problems = out.optJSONArray("problems")
+        return RecipeDetail(
+            card = from,
+            ingredients = (0 until (ingredients?.length() ?: 0)).map { ingredient(ingredients!!.getJSONObject(it)) },
+            steps = (0 until steps.length()).map { i ->
+                val step = steps.getJSONObject(i)
+                fill(step.text("text") ?: "", recipe).ifBlank { step.text("title")?.takeIf { it.isNotBlank() } ?: KINDS[step.optString("kind")] ?: "Schritt" }
+            },
+            problems = (0 until (problems?.length() ?: 0)).map { problems!!.getString(it) },
+        )
+    }
+
+    fun recipeImage(id: String) = bytes("/api/recipes/$id/image")
+
+    /** Starts the cook mode with this recipe; the home screen then walks through its steps. */
+    fun cook(id: String) {
+        call("/api/cook", "POST", JSONObject().put("recipe_id", id))
+    }
+
+    fun endCook() {
+        call("/api/cook", "DELETE")
+    }
+
     fun step(): RecipeStep? {
         val text = call("/api/cook")
         if (text.isBlank() || text.trim() == "null") return null
@@ -148,15 +201,19 @@ class Hub(private val base: () -> String) {
         call("/api/cook/next", "POST")
     }
 
+    private fun ingredient(item: JSONObject): String {
+        val amount = if (item.isNull("amount")) "" else item.get("amount").toString().removeSuffix(".0").replace('.', ',')
+        val unit = item.text("unit")?.takeIf { it != "pcs" }?.let { " $it" } ?: ""
+        return "$amount$unit ${item.optString("name")}".trim()
+    }
+
     // "{i1}" in a step text stands for an ingredient: "20 g Butter".
     private fun fill(text: String, recipe: JSONObject): String {
         val list = recipe.optJSONArray("ingredients") ?: return text
         var out = text
         for (i in 0 until list.length()) {
             val item = list.getJSONObject(i)
-            val amount = if (item.isNull("amount")) "" else item.get("amount").toString().removeSuffix(".0")
-            val unit = item.text("unit")?.takeIf { it != "pcs" }?.let { " $it" } ?: ""
-            out = out.replace("{${item.optString("id")}}", "$amount$unit ${item.optString("name")}".trim())
+            out = out.replace("{${item.optString("id")}}", ingredient(item))
         }
         return out
     }
