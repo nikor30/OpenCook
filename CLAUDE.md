@@ -235,4 +235,10 @@ PYTHONPATH=core python tools/android_vectors.py   # Testvektoren für den Kotlin
   (nur 127.0.0.1, nur Listen-Sender) als HTTP an den Player. Alle 12 Sender live geprüft. Lautstärke = STREAM_MUSIC
   (0–15, Standard 9). Fallstrick: nach `am force-stop` startet Android die Start-App selbst, `am start` liefert dann
   nur `onNewIntent` (wirkt trotzdem, Prefs prüfen).
+- 2026-12-16: Radio-Titel kommen aus den ICY-Metadaten (alle 12 Sender senden `StreamTitle`): die Relay-Route fragt mit
+  `Icy-MetaData: 1` und filtert die Blöcke per `IcyStream` aus dem Ton (sonst knackt der Player). Cover: iTunes-Suche
+  (ohne Schlüssel), nur übernommen wenn `sameSong` (erster Künstler UND Titel im Sendertext) – Wortbeiträge bekommen
+  kein falsches Cover. Logos: URLs in `STATIONS`, einmal geladen nach `files/logos/` (nicht im Repo, Markenrecht);
+  radio-browser.info hatte für Antenne Bayern (Fremd-Host) und Radio Bob (Bandfoto) falsche Bilder → Senderseiten.
+  Home mit Cover: GPU 8,7 ms/Bild (vorher 7,5).
 

@@ -32,10 +32,12 @@ import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.graphics.ImageBitmap
 import androidx.compose.ui.layout.ContentScale
 import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextAlign
+import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.dp
 import io.github.nikor30.opencook.RecipeCard
 import io.github.nikor30.opencook.RecipeDetail
@@ -238,14 +240,31 @@ fun ColumnScope.RadioSheet(panel: Panel, grab: Modifier) {
     val radio = panel.radio
     val playing = radio.station
     Header("Radio", "close-tool", grab) { panel.open(null) }
+    if (playing != null) {
+        // What is on: the album cover when the song was found, otherwise the station's logo.
+        Row(Modifier.padding(bottom = 16.dp).fillMaxWidth().height(128.dp), Arrangement.spacedBy(20.dp), Alignment.CenterVertically) {
+            Art(radio.cover ?: radio.logos[playing.name], Modifier.size(128.dp), 20.dp)
+            Column(Modifier.weight(1f)) {
+                Label(playing.name, 16, color = C.dim)
+                Label(radio.title ?: if (radio.sounding) "läuft" else "verbindet …", 28, weight = FontWeight.Medium, lines = 3)
+            }
+        }
+    }
     Column(Modifier.weight(1f).fillMaxWidth(), Arrangement.spacedBy(12.dp)) {
         STATIONS.chunked(3).forEach { row ->
             Row(Modifier.weight(1f).fillMaxWidth(), Arrangement.spacedBy(12.dp)) {
                 row.forEach { station ->
                     val on = playing === station
-                    val state = if (!on) "" else if (radio.sounding) "läuft" else "verbindet …"
-                    Choice("station:${station.name}", station.name, state, on, true, Modifier.weight(1f).fillMaxHeight()) {
-                        if (on) radio.stop() else radio.play(station)
+                    val shape = RoundedCornerShape(24.dp)
+                    Target(
+                        "station:${station.name}", { if (on) radio.stop() else radio.play(station) },
+                        Modifier.weight(1f).fillMaxHeight().then(if (on) Modifier.border(2.dp, C.accent, shape) else Modifier),
+                        color = if (on) C.high else C.raised, shape = shape,
+                    ) {
+                        Column(horizontalAlignment = Alignment.CenterHorizontally) {
+                            Art(radio.logos[station.name], Modifier.weight(1f, fill = false).sizeIn(maxWidth = 64.dp, maxHeight = 64.dp).aspectRatio(1f), 12.dp)
+                            Label(station.name, 16, Modifier.padding(top = 8.dp), weight = FontWeight.Medium)
+                        }
                     }
                 }
                 repeat(3 - row.size) { Spacer(Modifier.weight(1f)) }
@@ -275,6 +294,17 @@ fun ColumnScope.RadioSheet(panel: Panel, grab: Modifier) {
         if (panel.adjusting) "Knopf drehen stellt die Lautstärke  ·  drücken geht zu den Sendern" else "",
         16, Modifier.fillMaxWidth().padding(top = 12.dp, bottom = 28.dp), C.faint, align = TextAlign.Center,
     )
+}
+
+/** A cover or a logo; while there is none, a quiet speaker in its place. */
+@Composable
+fun Art(picture: ImageBitmap?, modifier: Modifier, corner: Dp) {
+    val shape = RoundedCornerShape(corner)
+    if (picture != null) {
+        Image(picture, null, modifier.clip(shape), contentScale = ContentScale.Crop)
+    } else {
+        Box(modifier.background(C.low, shape), Alignment.Center) { Icon("speaker", color = C.faint) }
+    }
 }
 
 // ---------------------------------------------------------------- door

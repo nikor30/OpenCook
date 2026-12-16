@@ -112,8 +112,10 @@ Neben dem Kochen kann der Bildschirm, was man in der Küche sonst noch braucht:
 - **Eier im Topf kochen:** Die App führt durch Wasser einfüllen (die Waage zählt mit), Garkorb und
   Start. Die Zeiten (11/13/15 min inkl. Aufheizen) sind Startwerte und noch nicht ausgekocht.
 - **Waage** groß, mit „Auf 0 stellen“.
-- **Radio:** zwölf Internet-Sender über den Lautsprecher des Geräts, Kachel zeigt den laufenden Sender,
-  der Drehknopf stellt die Lautstärke. Bricht der Strom ab, verbindet die App nach 5 s neu.
+- **Radio:** zwölf Internet-Sender über den Lautsprecher des Geräts, der Drehknopf stellt die Lautstärke.
+  Bricht der Strom ab, verbindet die App nach 5 s neu. Kachel und Radio-Seite zeigen den laufenden Titel
+  mit Album-Cover (Suche im iTunes-Katalog, nur wenn Künstler und Titel eindeutig passen), sonst das
+  Senderlogo. Die Logos lädt das Gerät einmal von den Seiten der Sender und behält sie; im Repo liegen keine.
 - **Rezepte:** Die eigenen Rezepte des Cores als Karten mit Bild; antippen oder mit dem Knopf wählen,
   Zutaten und Schritte lesen (der Knopf blättert), „Kochen“ startet den Koch-Modus, der dann auf dem
   Standby Schritt für Schritt führt. Bilder lädt man im Rezept-Editor des Cores hoch (JPEG, PNG oder

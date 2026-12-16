@@ -42,7 +42,7 @@ class App : Application() {
         cooker.onChange = { main.post(panel::sync) }
         control.onChange = { main.post(panel::sync) }
         cooker.start()
-        api = Api(PORT, control).also { runCatching { it.start(5000, true) } }
+        api = Api(PORT, control, radio).also { runCatching { it.start(5000, true) } }
         startForegroundService(Intent(this, KeepAlive::class.java))
     }
 

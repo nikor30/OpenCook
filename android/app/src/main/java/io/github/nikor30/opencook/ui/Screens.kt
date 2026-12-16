@@ -11,6 +11,7 @@ import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.interaction.MutableInteractionSource
 import androidx.compose.foundation.layout.Arrangement
+import androidx.compose.foundation.layout.aspectRatio
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.BoxWithConstraints
 import androidx.compose.foundation.layout.Column
@@ -305,11 +306,17 @@ private fun TimerTile(panel: Panel, modifier: Modifier) {
 private fun RadioTile(panel: Panel, modifier: Modifier) {
     val radio = panel.radio
     val station = radio.station
-    TileFrame("tile:radio", modifier, { panel.open("radio") }, lit = station != null) {
-        if (station != null) {
-            TileText("speaker", Color(0xFFE07A00), "Radio", if (radio.sounding) station.name else "${station.name} …", reading = false, lit = true)
-        } else {
-            TileText("speaker", C.dim, "Radio", "Sender wählen", reading = false)
+    if (station == null) {
+        TileFrame("tile:radio", modifier, { panel.open("radio") }) { TileText("speaker", C.dim, "Radio", "Sender wählen", reading = false) }
+        return
+    }
+    TileFrame("tile:radio", modifier, { panel.open("radio") }, lit = true) {
+        Row(Modifier.fillMaxSize().padding(12.dp), Arrangement.spacedBy(12.dp), Alignment.CenterVertically) {
+            Art(radio.cover ?: radio.logos[station.name], Modifier.fillMaxHeight().aspectRatio(1f), 14.dp)
+            Column(Modifier.weight(1f)) {
+                Label(station.name, 14, color = C.ink.copy(alpha = 0.64f))
+                Label(radio.title ?: if (radio.sounding) "läuft" else "verbindet …", 16, color = C.ink, weight = FontWeight.Medium, lines = 3)
+            }
         }
     }
 }

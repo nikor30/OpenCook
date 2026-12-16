@@ -22,7 +22,7 @@ import java.time.Instant
  * Nobody on the network is "at the cooker": a start, a resume or turning something up only
  * becomes a request that waits on the screen (202), and nothing here can confirm it.
  */
-class Api(port: Int, private val control: Control) : NanoHTTPD(port) {
+class Api(port: Int, private val control: Control, private val radio: Radio) : NanoHTTPD(port) {
     private val cooker = control.cooker
 
     override fun serve(session: IHTTPSession): Response = try {
@@ -79,8 +79,11 @@ class Api(port: Int, private val control: Control) : NanoHTTPD(port) {
         connection.connectTimeout = 10_000
         connection.readTimeout = 15_000 // a stalled stream ends here, and the player connects again
         connection.setRequestProperty("User-Agent", "OpenCook")
+        connection.setRequestProperty("Icy-MetaData", "1") // the song titles, taken out again before the player
         if (connection.responseCode != 200) return error(Response.Status.BAD_REQUEST, "Sender antwortet nicht.")
-        return newChunkedResponse(Response.Status.OK, connection.contentType ?: "audio/mpeg", connection.inputStream)
+        val every = connection.getHeaderField("icy-metaint")?.toIntOrNull() ?: 0
+        val audio = if (every > 0) IcyStream(connection.inputStream, every, radio::heard) else connection.inputStream
+        return newChunkedResponse(Response.Status.OK, connection.contentType ?: "audio/mpeg", audio)
     }
 
     private fun body(s: IHTTPSession): JSONObject {
