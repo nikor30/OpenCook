@@ -24,6 +24,7 @@ import io.github.nikor30.opencook.driver.Change
 import io.github.nikor30.opencook.driver.ControlError
 import io.github.nikor30.opencook.driver.CookerState
 import io.github.nikor30.opencook.driver.HOT_TEMP_C
+import io.github.nikor30.opencook.driver.INSERT_MAX_SPEED
 import io.github.nikor30.opencook.driver.Job
 import io.github.nikor30.opencook.driver.KEEP_WARM_MAX_C
 import io.github.nikor30.opencook.driver.KEEP_WARM_MIN_C
@@ -50,7 +51,13 @@ enum class Param(val id: String, val label: String) {
     SPEED("speed", "Stufe"),
 }
 
-val MODES = listOf("manual" to "Manuell", "keep_warm" to "Warmhalten", "knead" to "Kneten")
+val MODES = listOf("manual" to "Manuell", "keep_warm" to "Warmhalten", "knead" to "Kneten", "whisk" to "Schneebesen", "gentle" to "Klingenschutz")
+
+/** What to put on the blades first, shown before the start. */
+val INSERT_HINTS = mapOf(
+    "whisk" to "Schneebesen auf die Messer stecken · höchstens Stufe 5 · Sahne gut gekühlt",
+    "gentle" to "Klingenschutz auf die Messer setzen · nur mit genug Flüssigkeit, nie trocken heizen",
+)
 
 // The kitchen timer: half minutes at first, then minutes, then five at a time up to two hours.
 val TIMER_STEPS = (30..300 step 30) + (360..1800 step 60) + (2100..7200 step 300)
@@ -69,6 +76,7 @@ const val EGG_WATER_MIN_G = 300 // never heat a pot that may be empty
 private const val EGG_TEMP_C = 120 // keeps the water boiling: steam does the cooking
 private const val EGG_SPEED = 2 // level 1: the water moves, the basket stays calm
 private const val DOOR_SHOWN_MS = 90_000
+const val RADIO_ALONE_MS = 45 * 60_000L // the radio goes off when nobody has been in the kitchen this long
 const val REST_AFTER_MS = 120_000 // as the kitchen tablet: two minutes without anyoneL
 
 /** Something the knob can land on. */
@@ -150,7 +158,7 @@ class Panel(private val app: App) {
         runMode == "knead" -> null
         p == Param.TEMP -> if (runMode == "keep_warm") WARM else TEMPS
         runMode == "keep_warm" -> null
-        else -> if (value(Param.TEMP) > HOT_TEMP_C) SPEEDS_HOT else SPEEDS
+        else -> (if (value(Param.TEMP) > HOT_TEMP_C) SPEEDS_HOT else SPEEDS).filter { it <= (INSERT_MAX_SPEED[runMode] ?: SPEED_LEVELS) }
     }
 
     /** An unsent edit, else the running job, else what is set up. */
@@ -210,6 +218,16 @@ class Panel(private val app: App) {
         when (m) {
             "keep_warm" -> draft += mapOf(Param.TEMP to 70, Param.SPEED to 0, Param.TIME to 1800)
             "knead" -> draft += mapOf(Param.TEMP to 0, Param.SPEED to 0, Param.TIME to 180)
+            // Cream: cold, level 3,5, about three minutes, then watch it.
+            "whisk" -> {
+                draft += mapOf(Param.TEMP to 0, Param.SPEED to 7, Param.TIME to 180)
+                draftReverse = false
+            }
+            // Simmering in liquid, stirred slowly backwards: stews, rice pudding, sous-vide.
+            "gentle" -> {
+                draft += mapOf(Param.TEMP to 95, Param.SPEED to 1, Param.TIME to 1800)
+                draftReverse = true
+            }
             else -> draft[Param.TEMP] = 0
         }
         sel = Param.TIME
@@ -247,6 +265,7 @@ class Panel(private val app: App) {
         return when (mode) {
             "keep_warm" -> Job("keep_warm", time, temp, name = "Warmhalten")
             "knead" -> Job("knead", time, name = "Kneten")
+            "whisk", "gentle" -> Job(mode, time, temp.takeIf { it > 0 }, speed.takeIf { it > 0 }, draftReverse && speed > 0, draftName ?: MODES.first { it.first == mode }.second)
             else -> Job("manual", time, temp.takeIf { it > 0 }, speed.takeIf { it > 0 }, draftReverse && speed > 0, draftName ?: "Manuell")
         }
     }
@@ -254,7 +273,7 @@ class Panel(private val app: App) {
     val startProblem: String
         get() = when {
             phase == Phase.OFFLINE -> "Der Kochroboter antwortet nicht"
-            mode == "manual" && draft[Param.TEMP] == 0 && draft[Param.SPEED] == 0 -> "Temperatur oder Stufe wählen"
+            (mode == "manual" || mode in INSERT_MAX_SPEED) && draft[Param.TEMP] == 0 && draft[Param.SPEED] == 0 -> "Temperatur oder Stufe wählen"
             else -> ""
         }
 
@@ -504,6 +523,7 @@ class Panel(private val app: App) {
 
     fun showRecipe(card: RecipeCard) {
         recipeProblem = null
+        shopSaid = null
         net.execute {
             val found = runCatching { app.hub.recipe(card) }
             main.post {
@@ -525,6 +545,17 @@ class Panel(private val app: App) {
                     refresh()
                 }
             }
+        }
+    }
+
+    var shopSaid by mutableStateOf<String?>(null) // what became of the last shopping list
+
+    fun shop(items: List<String>) {
+        if (items.isEmpty()) return
+        shopSaid = "…"
+        net.execute {
+            val done = runCatching { app.hub.shop(items) }
+            main.post { shopSaid = done.exceptionOrNull()?.message ?: if (items.size == 1) "Steht auf der Einkaufsliste" else "${items.size} Sachen stehen auf der Einkaufsliste" }
         }
     }
 
@@ -564,6 +595,92 @@ class Panel(private val app: App) {
         main.removeCallbacks(watchDoor)
     }
 
+    // ---------- what the standby screen shows ----------
+
+    /** The cooker's own tiles that are switched off: scale, timer, radio, recipes, door. */
+    var hidden by mutableStateOf(app.prefs.getStringSet("hidden", emptySet())!!.toSet())
+        private set
+
+    fun toggleOwn(id: String) {
+        hidden = if (id in hidden) hidden - id else hidden + id
+        app.prefs.edit().putStringSet("hidden", hidden).apply()
+    }
+
+    var entities by mutableStateOf<List<Pair<String, String>>?>(null) // all Home Assistant could show; null: not fetched
+        private set
+    var shown by mutableStateOf<List<String>>(emptyList()) // what the core shows, in order
+        private set
+    var entityProblem by mutableStateOf<String?>(null)
+        private set
+
+    fun loadEntities() {
+        entityProblem = null
+        net.execute {
+            val found = runCatching { app.hub.entities() to app.hub.shown() }
+            main.post {
+                found.onSuccess { (all, on) -> entities = all; shown = on }
+                entityProblem = found.exceptionOrNull()?.let { "Home Assistant ist gerade nicht erreichbar." }
+            }
+        }
+    }
+
+    fun toggleEntity(id: String) {
+        val want = if (id in shown) shown - id else shown + id
+        shown = want
+        net.execute {
+            val done = runCatching { app.hub.show(want) }
+            main.post {
+                entityProblem = done.exceptionOrNull()?.message
+                refresh()
+            }
+        }
+    }
+
+    // ---------- the radio alarm: on chosen days the radio comes on ----------
+
+    var wakeOn by mutableStateOf(app.prefs.getBoolean("wake_on", false))
+        private set
+    var wakeAt by mutableIntStateOf(app.prefs.getInt("wake_at", 6 * 60 + 30)) // minutes after midnight
+        private set
+    var wakeDays by mutableIntStateOf(app.prefs.getInt("wake_days", 0b0011111)) // bit 0 Monday … bit 6 Sunday
+        private set
+    var wakeStation by mutableStateOf(app.prefs.getString("wake_station", null)) // a station's name; null: the first
+        private set
+    private var wokeAt = 0L // the minute it last came on, so it comes on once
+
+    fun setWake(on: Boolean = wakeOn, at: Int = wakeAt, days: Int = wakeDays, station: String? = wakeStation) {
+        wakeOn = on
+        wakeAt = Math.floorMod(at, 24 * 60)
+        wakeDays = days
+        wakeStation = station
+        app.prefs.edit().putBoolean("wake_on", on).putInt("wake_at", wakeAt).putInt("wake_days", days).putString("wake_station", station).apply()
+    }
+
+    // Looks at the clock twice a minute instead of waiting days for one delay: survives clock changes and summer time.
+    private val waker: Runnable = object : Runnable {
+        override fun run() {
+            val time = Calendar.getInstance()
+            val minute = System.currentTimeMillis() / 60_000
+            if (wakeDue(wakeOn, wakeAt, wakeDays, time) && minute != wokeAt) {
+                wokeAt = minute
+                val station = radio.stations.firstOrNull { it.name == wakeStation } ?: radio.stations.firstOrNull()
+                if (station != null && radio.station == null) {
+                    Log.i("OpenCook", "radio alarm: ${station.name}")
+                    radio.toSpeaker() // wakes the speaker when it can; until then the cooker plays
+                    radio.play(station)
+                }
+                lastSeen = System.currentTimeMillis() // and the screen lights up
+                lastPresent = lastSeen // the alarm gets its 45 minutes, too
+                asleep = false
+            }
+            main.postDelayed(this, 20_000)
+        }
+    }
+
+    init {
+        main.post(waker) // here, below the runnable: properties come to life in the order they are written
+    }
+
     // ---------- following the cooker, the requests and the server ----------
 
     fun sync() {
@@ -594,16 +711,24 @@ class Panel(private val app: App) {
     var asleep by mutableStateOf(false)
         private set
     private var lastSeen = System.currentTimeMillis()
+    private var lastPresent = lastSeen // a sensor or a hand; unlike lastSeen not kept fresh by a playing radio
 
     /** Someone is here. True when this only woke the screen: that touch or notch does nothing else. */
     fun stir(): Boolean {
         lastSeen = System.currentTimeMillis()
+        lastPresent = lastSeen
         return asleep.also { asleep = false }
     }
 
     private fun rest() {
-        val busy = (state.phase != Phase.IDLE && state.phase != Phase.OFFLINE) || timerEnd != null || alarm != null || doorOpen || pending != null || notice != null
+        val busy = (state.phase != Phase.IDLE && state.phase != Phase.OFFLINE) || timerEnd != null || alarm != null || doorOpen || pending != null || notice != null ||
+            home?.alerts?.isNotEmpty() == true // the fridge stands open: show it, the fridge itself beeps
         if (busy || home?.present != false) lastSeen = now
+        if (home?.present != false) lastPresent = now // unknown counts as someone there
+        if (radio.station != null && now - lastPresent > RADIO_ALONE_MS) {
+            Log.i("OpenCook", "radio off: nobody in the kitchen for ${RADIO_ALONE_MS / 60_000} min")
+            radio.stop()
+        }
         asleep = now - lastSeen > REST_AFTER_MS
     }
 
@@ -669,7 +794,7 @@ class Panel(private val app: App) {
                         app.attention(ToneGenerator.TONE_CDMA_ALERT_NETWORK_LITE, 600, loud = true)
                     }
                 }
-                tiles.onFailure { home = home?.let { old -> HomeData(old.weather, old.tiles, old.door) } } // nobody can tell who is there
+                tiles.onFailure { home = home?.let { old -> HomeData(old.weather, old.tiles, old.door, shopping = old.shopping) } } // nobody can tell who is there
                 current.onSuccess { step = it }
             }
         }
@@ -718,6 +843,7 @@ class Panel(private val app: App) {
         "music-volume" -> { delta -> volumeStep(delta) }
         "radio-volume" -> { delta -> app.radio.volumeStep(delta) }
         "recipe-text" -> { delta -> recipeTurn += delta }
+        "wake-time" -> { delta -> setWake(at = wakeAt + 5 * delta) }
         else -> param(id)?.let { p -> { delta -> step(p, delta) } }
     }
 
@@ -766,4 +892,10 @@ class Panel(private val app: App) {
             "recipes" to "recipe:0", "radio" to "radio-volume",
         )
     }
+}
+
+/** True when the radio alarm should come on in this minute. */
+fun wakeDue(on: Boolean, at: Int, days: Int, time: Calendar): Boolean {
+    val day = (time.get(Calendar.DAY_OF_WEEK) + 5) % 7 // Calendar counts from Sunday = 1; here Monday = 0
+    return on && time.get(Calendar.HOUR_OF_DAY) * 60 + time.get(Calendar.MINUTE) == at && days and (1 shl day) != 0
 }

@@ -1,6 +1,14 @@
 package io.github.nikor30.opencook
 
+import android.bluetooth.BluetoothA2dp
+import android.bluetooth.BluetoothAdapter
+import android.bluetooth.BluetoothClass
+import android.bluetooth.BluetoothDevice
+import android.bluetooth.BluetoothProfile
+import android.content.BroadcastReceiver
 import android.content.Context
+import android.content.Intent
+import android.content.IntentFilter
 import android.media.AudioAttributes
 import android.media.AudioManager
 import android.media.MediaPlayer
@@ -16,6 +24,7 @@ import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.graphics.ImageBitmap
 import androidx.compose.ui.graphics.asImageBitmap
+import org.json.JSONArray
 import org.json.JSONObject
 import java.io.DataInputStream
 import java.io.File
@@ -30,7 +39,7 @@ import java.util.concurrent.Executors
 
 class Station(val name: String, val url: String, val art: String)
 
-// shortcut: a fixed list, checked 2026-12-16; when the household wants its own stations, serve them from the core.
+// The stations a new cooker starts with, checked 2026-12-16; the household changes them in the settings.
 // The logos stay on the stations' servers; the cooker fetches each once and keeps it (not in the repo: trademarks).
 val STATIONS = listOf(
     Station("Radio Zlín", "https://ice.radia.cz/radiozlin128.mp3", "https://hitradiozlin.cz/design/favicons/ms-icon-310x310.png"),
@@ -71,9 +80,106 @@ class Radio(private val context: Context) {
         private set
     val logos = mutableStateMapOf<String, ImageBitmap>()
     private val pictures = Executors.newSingleThreadExecutor()
+    private val prefs = context.getSharedPreferences("opencook", Context.MODE_PRIVATE)
+
+    /** The household's stations; read by the stream relay on its own thread, so always a whole new list. */
+    var stations by mutableStateOf(loadStations())
+        private set
 
     init {
         pictures.execute(::loadLogos)
+        bluetooth?.getProfileProxy(context, object : BluetoothProfile.ServiceListener {
+            override fun onServiceConnected(profile: Int, proxy: BluetoothProfile) {
+                a2dp = proxy
+                look()
+            }
+
+            override fun onServiceDisconnected(profile: Int) {
+                a2dp = null
+            }
+        }, BluetoothProfile.A2DP)
+        context.registerReceiver(object : BroadcastReceiver() {
+            override fun onReceive(c: Context, i: Intent) = look()
+        }, IntentFilter(BluetoothA2dp.ACTION_CONNECTION_STATE_CHANGED))
+    }
+
+    // ---------- the speaker over Bluetooth ----------
+
+    private val bluetooth: BluetoothAdapter? get() = BluetoothAdapter.getDefaultAdapter()
+    private var a2dp: BluetoothProfile? = null
+    /** The paired speaker's name, e.g. "Sony"; null when none is paired. */
+    var speaker by mutableStateOf<String?>(null)
+        private set
+    /** The sound goes to that speaker now. */
+    var onSpeaker by mutableStateOf(false)
+        private set
+
+    private fun sink(): BluetoothDevice? = bluetooth?.bondedDevices.orEmpty()
+        .sortedBy { if (it.bluetoothClass?.majorDeviceClass == BluetoothClass.Device.Major.AUDIO_VIDEO) 0 else 1 }.firstOrNull()
+
+    private fun look() {
+        val device = sink()
+        speaker = device?.name?.substringBefore(':')?.lowercase()?.replaceFirstChar { it.uppercase() }
+        onSpeaker = device != null && a2dp?.getConnectionState(device) == BluetoothProfile.STATE_CONNECTED
+    }
+
+    /** Asks the paired speaker to take the sound; one in Bluetooth standby switches itself on. */
+    fun toSpeaker() {
+        val device = sink() ?: return
+        val proxy = a2dp ?: return
+        // shortcut: BluetoothA2dp.connect is hidden API (open to apps on Android 10, needs BLUETOOTH_ADMIN); newer Android closes it.
+        runCatching { proxy.javaClass.getMethod("connect", BluetoothDevice::class.java).invoke(proxy, device) }
+            .onFailure { Log.w("Radio", "speaker: $it") }
+    }
+
+    private fun loadStations(): List<Station> {
+        val saved = prefs.getString("stations", null) ?: return STATIONS
+        return runCatching {
+            val list = JSONArray(saved)
+            (0 until list.length()).map { list.getJSONObject(it).run { Station(getString("name"), getString("url"), optString("art")) } }
+        }.getOrDefault(STATIONS)
+    }
+
+    private fun keep(list: List<Station>) {
+        stations = list
+        val out = JSONArray()
+        list.forEach { out.put(JSONObject().put("name", it.name).put("url", it.url).put("art", it.art)) }
+        prefs.edit().putString("stations", out.toString()).apply()
+        pictures.execute(::loadLogos)
+    }
+
+    fun add(station: Station) {
+        if (stations.none { it.url == station.url }) keep(stations + station)
+    }
+
+    fun remove(gone: Station) {
+        if (station === gone) stop()
+        keep(stations - gone)
+    }
+
+    /** One place up or down in the list. */
+    fun move(it: Station, by: Int) {
+        val at = stations.indexOf(it)
+        val to = (at + by).coerceIn(0, stations.lastIndex)
+        if (at < 0 || at == to) return
+        keep(stations.toMutableList().apply { add(to, removeAt(at)) })
+    }
+
+    fun reset() {
+        stop()
+        keep(STATIONS)
+    }
+
+    /** Stations by name from the open radio-browser.info directory: only plain streams this player can take. */
+    fun search(name: String): List<Station> {
+        val query = URLEncoder.encode(name.trim(), "UTF-8")
+        val list = JSONArray(String(fetch("https://de1.api.radio-browser.info/json/stations/byname/$query?limit=40&hidebroken=true&order=clickcount&reverse=true")))
+        return (0 until list.length()).map { list.getJSONObject(it) }
+            .filter { it.optInt("hls") == 0 && it.optString("codec").uppercase() in setOf("MP3", "AAC", "AAC+") }
+            .map { Station(it.optString("name").trim(), it.optString("url_resolved").ifEmpty { it.optString("url") }, it.optString("favicon")) }
+            .filter { it.url.startsWith("http") }
+            .distinctBy { it.url }
+            .take(12)
     }
 
     /** The stream relay heard a new title; called on its thread. */
@@ -105,7 +211,8 @@ class Radio(private val context: Context) {
     // shortcut: a logo is fetched once and kept for good; to refresh one, clear the app's data.
     private fun loadLogos() {
         val dir = File(context.filesDir, "logos").apply { mkdirs() }
-        for (station in STATIONS) {
+        for (station in stations) {
+            if (station.name in logos || station.art.isBlank()) continue
             val file = File(dir, station.name.replace(Regex("[^A-Za-z0-9]"), "_"))
             val bytes = runCatching { if (file.exists()) file.readBytes() else fetch(station.art).also(file::writeBytes) }
                 .onFailure { Log.w("Radio", "logo ${station.name}: $it") }.getOrNull() ?: continue
@@ -144,7 +251,7 @@ class Radio(private val context: Context) {
             // A live stream that ends or fails has lost the network: try again while the station is still wanted.
             setOnErrorListener { _, what, extra -> Log.w("Radio", "${want.name}: error $what/$extra"); retry(want); true }
             setOnCompletionListener { retry(want) }
-            runCatching { setDataSource("http://127.0.0.1:${App.PORT}/radio/${STATIONS.indexOf(want)}"); prepareAsync() }.onFailure { retry(want) }
+            runCatching { setDataSource("http://127.0.0.1:${App.PORT}/radio/${stations.indexOf(want)}"); prepareAsync() }.onFailure { retry(want) }
         }
     }
 

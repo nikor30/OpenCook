@@ -33,6 +33,14 @@ class ProtocolTest {
 
     private fun expected(v: JSONObject) = if (v.has("error")) "error" else v.getString("hex")
 
+    /** An insert on the blades caps the level; otherwise it is a manual run, byte for byte. */
+    @Test fun insertsCapTheSpeed() {
+        assertEquals(buildProfile(Job(durationS = 180, speedLevel = 10)).hex(), buildProfile(Job("whisk", 180, speedLevel = 10)).hex())
+        assertEquals("error", attempt { buildProfile(Job("whisk", 180, speedLevel = 11)) })
+        assertEquals("error", attempt { buildProfile(Job("gentle", 600, 95, 3, reverse = true)) })
+        assertEquals(buildProfile(Job(durationS = 600, tempC = 95, speedLevel = 2, reverse = true)).hex(), buildProfile(Job("gentle", 600, 95, 2, reverse = true)).hex())
+    }
+
     @Test fun frames() {
         for (v in vectors.getJSONArray("frames").objects()) {
             assertEquals(v.getString("hex"), encodeFrame(v.getInt("method"), hex(v.getString("data")), v.getInt("index")).hex())

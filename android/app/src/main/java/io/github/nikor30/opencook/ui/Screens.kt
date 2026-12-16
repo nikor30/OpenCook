@@ -1,7 +1,5 @@
 package io.github.nikor30.opencook.ui
 
-import android.content.Intent
-import android.provider.Settings
 import androidx.compose.animation.core.Animatable
 import androidx.compose.animation.core.LinearEasing
 import androidx.compose.animation.core.animateFloatAsState
@@ -28,11 +26,8 @@ import androidx.compose.foundation.layout.sizeIn
 import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
-import androidx.compose.foundation.text.BasicTextField
-import androidx.compose.foundation.text.KeyboardOptions
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.CompositionLocalProvider
-import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.derivedStateOf
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
@@ -43,22 +38,15 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.drawBehind
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.CompositingStrategy
-import androidx.compose.ui.graphics.SolidColor
 import androidx.compose.ui.graphics.graphicsLayer
-import androidx.compose.ui.platform.LocalContext
-import androidx.compose.ui.platform.LocalFocusManager
-import androidx.compose.ui.text.TextStyle
 import androidx.compose.ui.text.font.FontWeight
-import androidx.compose.ui.text.input.ImeAction
-import androidx.compose.ui.text.input.KeyboardType
 import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.unit.dp
-import androidx.compose.ui.unit.sp
-import io.github.nikor30.opencook.App
 import io.github.nikor30.opencook.RecipeStep
 import io.github.nikor30.opencook.Tile
 import io.github.nikor30.opencook.driver.Control
 import io.github.nikor30.opencook.driver.HOT_TEMP_C
+import io.github.nikor30.opencook.driver.INSERT_MAX_SPEED
 import io.github.nikor30.opencook.driver.MAX_SPEED_WHEN_HOT
 import io.github.nikor30.opencook.driver.Pending
 import io.github.nikor30.opencook.driver.Phase
@@ -135,6 +123,7 @@ fun PanelScreen(panel: Panel) {
             Sheet("door", panel.doorOpen, door, low, solid = true) { DoorSheet(panel) }
             Sheet("alarm", panel.alarm != null, alarm, low, solid = true) { AlarmSheet(panel) }
             Sheet("confirm", asked, confirm, low, solid = true) { Confirm(panel) }
+            Alerts(panel, Modifier.align(Alignment.TopCenter))
             Toast(panel, Modifier.align(Alignment.TopCenter))
             Rest(panel)
         }
@@ -150,11 +139,12 @@ private fun Home(panel: Panel, modifier: Modifier) {
     val step = panel.step?.takeIf { !it.finished }
     // The cooker's own tiles come first: the scale, the timer and, with a camera, the door.
     val cells = buildList<@Composable (Modifier) -> Unit> {
-        add { ScaleTile(panel, it) }
-        add { TimerTile(panel, it) }
-        add { RadioTile(panel, it) }
-        if (panel.serverSet) add { RecipesTile(panel, it) }
-        home?.door?.let { door -> add { DoorTile(panel, door.name, it) } }
+        val off = panel.hidden // switched off in the settings
+        if ("scale" !in off) add { ScaleTile(panel, it) }
+        if ("timer" !in off) add { TimerTile(panel, it) }
+        if ("radio" !in off) add { RadioTile(panel, it) }
+        if (panel.serverSet && "recipes" !in off) add { RecipesTile(panel, it) }
+        if ("door" !in off) home?.door?.let { door -> add { DoorTile(panel, door.name, it) } }
         tiles.forEach { tile -> add { TileCard(panel, tile, it) } }
     }
     val rows = (cells.size + 2) / 3
@@ -477,7 +467,7 @@ private fun ColumnScope.Cook(panel: Panel, grab: Modifier) {
         panel.choose(MODES[it].first)
     }
     Row(Modifier.padding(top = 12.dp).fillMaxWidth(), Arrangement.spacedBy(12.dp)) {
-        val manual = panel.runMode == "manual"
+        val manual = panel.runMode == "manual" || panel.runMode in INSERT_MAX_SPEED
         val left = manual && panel.reverse
         Target("reverse", panel::toggleReverse, Modifier.weight(1f).height(56.dp), manual, if (left) C.high else C.raised, CircleShape, Alignment.CenterStart) {
             Row(Modifier.padding(horizontal = 20.dp), Arrangement.spacedBy(12.dp), Alignment.CenterVertically) {
@@ -556,7 +546,7 @@ private fun CookHint(panel: Panel) {
     val hint = when {
         panel.error.isNotEmpty() -> panel.error.trimEnd('.')
         phase == Phase.ERROR -> FAULTS[panel.state.fault] ?: "Das Gerät meldet Fehler ${panel.state.fault}"
-        panel.job == null && phase != Phase.DONE -> panel.startProblem
+        panel.job == null && phase != Phase.DONE -> panel.startProblem.ifEmpty { INSERT_HINTS[panel.mode] ?: "" }
         else -> ""
     }
     Box(Modifier.fillMaxWidth().height(56.dp), Alignment.Center) {
@@ -646,6 +636,32 @@ private fun Rest(panel: Panel) {
     Box(Modifier.fillMaxSize().drawBehind { if (dark.value > 0f) drawRect(Color.Black, alpha = dark.value) })
 }
 
+/** Something left open, the fridge door say: it stays until it is shut. No sound: the fridge beeps itself. */
+@Composable
+private fun Alerts(panel: Panel, modifier: Modifier) {
+    val alerts = panel.home?.alerts.orEmpty()
+    var text by remember { mutableStateOf("") }
+    if (alerts.isNotEmpty()) text = alerts.joinToString("\n")
+    val shown by animateFloatAsState(if (alerts.isNotEmpty()) 1f else 0f, springOf(1f, 0.4f), label = "alerts")
+    if (shown < 0.01f) return
+    Row(
+        modifier
+            .padding(20.dp)
+            .graphicsLayer {
+                translationY = (shown - 1f) * 200f
+                alpha = shown.coerceIn(0f, 1f)
+            }
+            .fillMaxWidth()
+            .glass(Color(0xFFE07A00), RoundedCornerShape(32.dp))
+            .padding(24.dp),
+        Arrangement.spacedBy(16.dp),
+        Alignment.CenterVertically,
+    ) {
+        Icon("alert", color = C.ink, size = 32.dp)
+        Label(text, 24, color = C.ink, weight = FontWeight.Medium, lines = 4)
+    }
+}
+
 @Composable
 private fun Toast(panel: Panel, modifier: Modifier) {
     val notice = panel.notice
@@ -677,66 +693,4 @@ private fun Toast(panel: Panel, modifier: Modifier) {
             Label(text, 24, lines = 4)
         }
     }
-}
-
-// ---------------------------------------------------------------- settings
-
-@Composable
-private fun ColumnScope.SettingsSheet(panel: Panel, grab: Modifier) {
-    val context = LocalContext.current
-    val app = context.applicationContext as App
-    val focus = LocalFocusManager.current
-    var core by remember { mutableStateOf("") }
-    var link by remember { mutableStateOf("") }
-    LaunchedEffect(panel.settingsOpen) {
-        core = app.core
-        link = app.link
-        focus.clearFocus() // puts the keyboard away with the sheet
-    }
-    val save = {
-        app.configure(link, core)
-        panel.refresh()
-        panel.settingsOpen = false
-    }
-    Header("Einstellungen", "close-settings", grab) { panel.settingsOpen = false }
-    Field("OpenCook-Server", core, "http://192.168.1.10:8080", "Bringt Rezepte und die Kacheln aus Home Assistant auf diesen Bildschirm") { core = it }
-    Field("Anschluss zum Gerät", link, App.DEFAULT_LINK, "Die serielle Schnittstelle des Kochroboters") { link = it }
-    Label(
-        app.address()?.let { "Home Assistant erreicht den Kochroboter unter $it" } ?: "Kein Netzwerk",
-        16, Modifier.padding(top = 24.dp), C.dim, lines = 2,
-    )
-    Action("save", "Speichern", C.accent, C.ink, Modifier.padding(top = 24.dp).fillMaxWidth().height(76.dp), onClick = save)
-    Spacer(Modifier.weight(1f))
-    Row(Modifier.padding(bottom = 28.dp).fillMaxWidth().height(64.dp), Arrangement.spacedBy(12.dp)) {
-        val open = { intent: Intent -> runCatching { context.startActivity(intent.addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)) } }
-        val small = Modifier.weight(1f).fillMaxHeight()
-        // The way back: the maker's app, which takes over the serial port while it is in front.
-        Target("stock", { open(Intent(Intent.ACTION_MAIN).addCategory(Intent.CATEGORY_HOME).setPackage(App.STOCK_APP)) }, small, color = C.raised) {
-            Label("Original-App öffnen", 16, weight = FontWeight.Medium)
-        }
-        Target("system", { open(Intent(Settings.ACTION_SETTINGS)) }, small, color = C.raised) {
-            Label("Android-Einstellungen", 16, weight = FontWeight.Medium)
-        }
-    }
-}
-
-@Composable
-private fun Field(label: String, value: String, example: String, help: String, onChange: (String) -> Unit) {
-    Label(label, 14, Modifier.padding(top = 20.dp, bottom = 8.dp), C.dim, FontWeight.Medium)
-    BasicTextField(
-        value,
-        onChange,
-        Modifier.fillMaxWidth().glass(C.low, RoundedCornerShape(24.dp)).padding(20.dp),
-        textStyle = TextStyle(color = C.text, fontSize = 20.sp, fontFamily = Figtree),
-        keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Uri, imeAction = ImeAction.Done, autoCorrectEnabled = false),
-        singleLine = true,
-        cursorBrush = SolidColor(C.accent),
-        decorationBox = { inner ->
-            Box {
-                if (value.isEmpty()) Label(example, 20, color = C.faint)
-                inner()
-            }
-        },
-    )
-    Label(help, 14, Modifier.padding(top = 8.dp), C.faint, lines = 2)
 }

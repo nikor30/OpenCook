@@ -7,6 +7,7 @@ import io.github.nikor30.opencook.driver.Code
 import io.github.nikor30.opencook.driver.Control
 import io.github.nikor30.opencook.driver.ControlError
 import io.github.nikor30.opencook.driver.CookerState
+import io.github.nikor30.opencook.driver.INSERT_MAX_SPEED
 import io.github.nikor30.opencook.driver.Job
 import org.json.JSONException
 import org.json.JSONObject
@@ -74,7 +75,7 @@ class Api(port: Int, private val control: Control, private val radio: Radio) : N
      */
     private fun radio(s: IHTTPSession, index: Int?): Response {
         if (s.remoteIpAddress != "127.0.0.1") return error(Response.Status.FORBIDDEN, "Nur für das Gerät selbst.")
-        val station = index?.let { STATIONS.getOrNull(it) } ?: return error(Response.Status.NOT_FOUND, "Nicht gefunden.")
+        val station = index?.let { radio.stations.getOrNull(it) } ?: return error(Response.Status.NOT_FOUND, "Nicht gefunden.")
         val connection = URL(station.url).openConnection() as HttpURLConnection
         connection.connectTimeout = 10_000
         connection.readTimeout = 15_000 // a stalled stream ends here, and the player connects again
@@ -166,7 +167,7 @@ class Api(port: Int, private val control: Control, private val radio: Radio) : N
         fun change(b: JSONObject) = Change(b.int("duration_s"), b.int("temp_c"), b.int("speed_level"), b.flag("reverse"))
 
         fun Job.json(): JSONObject = JSONObject()
-            .put("mode", mode)
+            .put("mode", if (mode in INSERT_MAX_SPEED) "manual" else mode) // the core knows only its own three
             .put("duration_s", durationS)
             .put("temp_c", tempC ?: JSONObject.NULL)
             .put("speed_level", speedLevel ?: JSONObject.NULL)

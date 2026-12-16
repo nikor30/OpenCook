@@ -260,7 +260,8 @@ class Cooker(private val open: () -> Link, private val pollMs: Long = 200) {
         change.validate()
         call {
             var job = state.job ?: throw ControlError("Es läuft kein von OpenCook gestarteter Lauf.")
-            if (job.mode != "manual" && (change.durationS == null || change.tempC != null || change.speedLevel != null || change.reverse != null)) {
+            checkInsert(job.mode, change.speedLevel)
+            if (job.mode != "manual" && job.mode !in INSERT_MAX_SPEED && (change.durationS == null || change.tempC != null || change.speedLevel != null || change.reverse != null)) {
                 throw ControlError("In diesem Programm lässt sich nur die Dauer ändern.")
             }
             val speed = change.speedLevel ?: runSpeed

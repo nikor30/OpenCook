@@ -25,8 +25,18 @@ class Tile(
 /** The camera at the door, and whether the bell rang a moment ago. */
 class Door(val name: String, val ringing: Boolean, val rung: String?)
 
-/** [present]: a sensor says someone is in the kitchen; null when no sensor can tell. */
-class HomeData(val weather: Tile?, val tiles: List<Tile>, val door: Door? = null, val present: Boolean? = null)
+/**
+ * [present]: a sensor says someone is in the kitchen; null when no sensor can tell.
+ * [alerts]: what has been left open for a while, e.g. "Kühlschrank: Tür offen". [shopping]: a shopping list is set up.
+ */
+class HomeData(
+    val weather: Tile?,
+    val tiles: List<Tile>,
+    val door: Door? = null,
+    val present: Boolean? = null,
+    val alerts: List<String> = emptyList(),
+    val shopping: Boolean = false,
+)
 
 /** A recipe as the list shows it. */
 class RecipeCard(val id: String, val title: String, val steps: Int, val minutes: Int, val servings: Int?, val image: Boolean)
@@ -104,7 +114,30 @@ class Hub(private val base: () -> String) {
             tiles = (0 until (tiles?.length() ?: 0)).map { tile(tiles!!.getJSONObject(it)) },
             door = view.optJSONObject("door")?.let { Door(it.optString("name"), it.optBoolean("ringing"), it.text("rung")) },
             present = if (view.isNull("present")) null else view.optBoolean("present"),
+            alerts = view.optJSONArray("alerts")?.let { a -> (0 until a.length()).map { a.getString(it) } }.orEmpty(),
+            shopping = view.optBoolean("shopping"),
         )
+    }
+
+    /** Puts these on the household's shopping list in Home Assistant. */
+    fun shop(items: List<String>) {
+        call("/api/home/shopping", "POST", JSONObject().put("items", JSONArray(items)))
+    }
+
+    /** Everything Home Assistant could show as a tile: entity id to name. */
+    fun entities(): List<Pair<String, String>> {
+        val list = JSONArray(call("/api/home/entities"))
+        return (0 until list.length()).map { list.getJSONObject(it).run { getString("entity_id") to optString("name") } }
+    }
+
+    /** The entities the standby screen shows, in their order. */
+    fun shown(): List<String> {
+        val list = JSONObject(call("/api/settings")).optJSONArray("ha_entities") ?: return emptyList()
+        return (0 until list.length()).map { list.getString(it) }
+    }
+
+    fun show(ids: List<String>) {
+        call("/api/settings", "PUT", JSONObject().put("ha_entities", JSONArray(ids)))
     }
 
     /** [action]: play_pause, next, previous, or volume with a [volume] of 0–1. */

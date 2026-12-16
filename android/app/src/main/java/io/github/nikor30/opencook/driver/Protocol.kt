@@ -139,7 +139,7 @@ fun parseStatus(d: ByteArray): Status {
 
 /** One run, in OpenCook units: seconds, °C, speed level 0–20. Same fields as the core's `Job`. */
 data class Job(
-    val mode: String = "manual", // manual | keep_warm | knead
+    val mode: String = "manual", // manual | keep_warm | knead | whisk | gentle (manual with an insert on the blades)
     val durationS: Int,
     val tempC: Int? = null,
     val speedLevel: Int? = null,
@@ -162,6 +162,18 @@ data class Change(
 }
 
 private fun level(l: Int) = (l / 2.0).toString().removeSuffix(".0").replace('.', ',')
+
+/**
+ * Inserts on the blades and the highest level they stand: Xiaomi says the whisk breaks above 5,0;
+ * under the blade cover the food is only meant to be moved, not cut.
+ */
+val INSERT_MAX_SPEED = mapOf("whisk" to 10, "gentle" to 2)
+private val INSERT_NAMES = mapOf("whisk" to "dem Schneebesen", "gentle" to "dem Klingenschutz")
+
+fun checkInsert(mode: String, speedLevel: Int?) {
+    val max = INSERT_MAX_SPEED[mode] ?: return
+    if ((speedLevel ?: 0) > max) throw ControlError("Mit ${INSERT_NAMES[mode]} höchstens Stufe ${level(max)}.")
+}
 
 fun checkClamps(tempC: Int?, speedLevel: Int?) {
     if (tempC != null && tempC !in MIN_TEMP_C..MAX_TEMP_C) {
@@ -231,10 +243,11 @@ fun buildProfile(job: Job): ByteArray {
     if (job.speedLevel != null && job.speedLevel !in 0..SPEED_LEVELS) throw ControlError("Stufe höchstens 10.")
     if ((job.name?.length ?: 0) > MAX_NAME) throw ControlError("Name zu lang.")
     return when (job.mode) {
-        "manual" -> {
+        "manual", in INSERT_MAX_SPEED.keys -> {
             val temp = job.tempC?.takeIf { it > 0 }
             val speed = job.speedLevel?.takeIf { it > 0 }
             checkClamps(temp, speed)
+            checkInsert(job.mode, speed)
             if (temp == null && speed == null) throw ControlError("Weder Temperatur noch Stufe gewählt.")
             profile(job.durationS, temp ?: 0, speedBytes(speed ?: 0, job.reverse))
         }

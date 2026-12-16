@@ -3,6 +3,7 @@ package io.github.nikor30.opencook.ui
 import androidx.compose.foundation.Image
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
+import androidx.compose.foundation.clickable
 import androidx.compose.foundation.gestures.animateScrollBy
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
@@ -25,6 +26,7 @@ import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableIntStateOf
+import androidx.compose.runtime.mutableStateListOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
@@ -41,7 +43,6 @@ import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.dp
 import io.github.nikor30.opencook.RecipeCard
 import io.github.nikor30.opencook.RecipeDetail
-import io.github.nikor30.opencook.STATIONS
 import kotlin.math.abs
 import kotlin.math.roundToInt
 
@@ -251,7 +252,7 @@ fun ColumnScope.RadioSheet(panel: Panel, grab: Modifier) {
         }
     }
     Column(Modifier.weight(1f).fillMaxWidth(), Arrangement.spacedBy(12.dp)) {
-        STATIONS.chunked(3).forEach { row ->
+        radio.stations.chunked(3).forEach { row ->
             Row(Modifier.weight(1f).fillMaxWidth(), Arrangement.spacedBy(12.dp)) {
                 row.forEach { station ->
                     val on = playing === station
@@ -272,10 +273,17 @@ fun ColumnScope.RadioSheet(panel: Panel, grab: Modifier) {
         }
     }
     val wide = Modifier.padding(top = 20.dp).fillMaxWidth().height(88.dp)
-    if (playing != null) {
-        Action("radio-go", "Aus", C.raised, C.text, wide, onClick = radio::stop)
-    } else {
+    val speaker = radio.speaker
+    if (playing == null && speaker == null) {
         Label("Sender antippen oder mit dem Knopf wählen", 16, wide.padding(top = 32.dp), C.faint, align = TextAlign.Center)
+    } else {
+        Row(wide, Arrangement.spacedBy(12.dp)) {
+            if (speaker != null) {
+                val on = radio.onSpeaker
+                Action("radio-speaker", if (on) "Spielt auf $speaker" else "Auf $speaker abspielen", if (on) C.high else C.raised, C.text, Modifier.weight(1f).fillMaxHeight(), onClick = radio::toSpeaker)
+            }
+            if (playing != null) Action("radio-go", "Aus", C.raised, C.text, Modifier.weight(1f).fillMaxHeight(), onClick = radio::stop)
+        }
     }
     val on = panel.ring && panel.focus == "radio-volume"
     Row(
@@ -430,8 +438,30 @@ private fun ColumnScope.RecipePage(panel: Panel, recipe: RecipeDetail) {
         Label(about(recipe.card), 16, Modifier.padding(top = 16.dp, start = 4.dp), C.dim)
         if (recipe.ingredients.isNotEmpty()) {
             Label("Zutaten", 24, Modifier.padding(top = 20.dp, start = 4.dp, bottom = 8.dp), weight = FontWeight.Medium)
+            // With a shopping list in Home Assistant, a touch ticks what is missing at home.
+            val shop = panel.home?.shopping == true
+            val picked = remember(recipe) { mutableStateListOf<String>() }
             Column(Modifier.fillMaxWidth().glass(C.low, RoundedCornerShape(28.dp)).padding(horizontal = 20.dp, vertical = 12.dp)) {
-                recipe.ingredients.forEach { Label(it, 20, Modifier.padding(vertical = 4.dp), lines = 2) }
+                recipe.ingredients.forEach { item ->
+                    if (!shop) return@forEach Label(item, 20, Modifier.padding(vertical = 4.dp), lines = 2)
+                    val on = item in picked
+                    Row(
+                        Modifier.fillMaxWidth().clickable { if (on) picked.remove(item) else picked.add(item); panel.shopSaid = null }.padding(vertical = 6.dp),
+                        Arrangement.spacedBy(16.dp), Alignment.CenterVertically,
+                    ) {
+                        Box(Modifier.size(32.dp).background(if (on) C.accent else C.raised, CircleShape), Alignment.Center) {
+                            if (on) Icon("check", color = C.ink, size = 20.dp)
+                        }
+                        Label(item, 20, Modifier.weight(1f), lines = 2)
+                    }
+                }
+            }
+            if (shop) {
+                val label = panel.shopSaid ?: if (picked.isEmpty()) "Alles auf die Einkaufsliste" else "${picked.size} auf die Einkaufsliste"
+                Action("recipe-shop", label, C.raised, C.text, Modifier.padding(top = 12.dp).fillMaxWidth().height(76.dp), panel.shopSaid == null) {
+                    panel.shop(picked.toList().ifEmpty { recipe.ingredients })
+                    picked.clear()
+                }
             }
         }
         Label("Zubereitung", 24, Modifier.padding(top = 20.dp, start = 4.dp, bottom = 8.dp), weight = FontWeight.Medium)

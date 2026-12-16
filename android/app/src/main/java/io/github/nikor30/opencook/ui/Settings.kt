@@ -1,0 +1,272 @@
+package io.github.nikor30.opencook.ui
+
+import android.content.Intent
+import android.provider.Settings
+import androidx.compose.foundation.background
+import androidx.compose.foundation.layout.Arrangement
+import androidx.compose.foundation.layout.Box
+import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.ColumnScope
+import androidx.compose.foundation.layout.Row
+import androidx.compose.foundation.layout.Spacer
+import androidx.compose.foundation.layout.fillMaxHeight
+import androidx.compose.foundation.layout.fillMaxWidth
+import androidx.compose.foundation.layout.height
+import androidx.compose.foundation.layout.padding
+import androidx.compose.foundation.layout.size
+import androidx.compose.foundation.rememberScrollState
+import androidx.compose.foundation.shape.CircleShape
+import androidx.compose.foundation.shape.RoundedCornerShape
+import androidx.compose.foundation.text.BasicTextField
+import androidx.compose.foundation.text.KeyboardOptions
+import androidx.compose.foundation.verticalScroll
+import androidx.compose.runtime.Composable
+import androidx.compose.runtime.LaunchedEffect
+import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableIntStateOf
+import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.remember
+import androidx.compose.runtime.setValue
+import androidx.compose.ui.Alignment
+import androidx.compose.ui.Modifier
+import androidx.compose.ui.draw.rotate
+import androidx.compose.ui.graphics.SolidColor
+import androidx.compose.ui.platform.LocalContext
+import androidx.compose.ui.platform.LocalFocusManager
+import androidx.compose.ui.text.TextStyle
+import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.text.input.ImeAction
+import androidx.compose.ui.text.input.KeyboardType
+import androidx.compose.ui.text.style.TextAlign
+import androidx.compose.ui.unit.dp
+import androidx.compose.ui.unit.sp
+import io.github.nikor30.opencook.App
+import io.github.nikor30.opencook.Station
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.delay
+import kotlinx.coroutines.withContext
+
+/** The cooker's own tiles, in the order the home screen shows them. */
+private val OWN = listOf("scale" to "Waage", "timer" to "Timer", "radio" to "Radio", "recipes" to "Rezepte", "door" to "Türkamera")
+private val DAYS = listOf("Mo", "Di", "Mi", "Do", "Fr", "Sa", "So")
+
+@Composable
+fun ColumnScope.SettingsSheet(panel: Panel, grab: Modifier) {
+    var page by remember { mutableIntStateOf(0) }
+    Header("Einstellungen", "close-settings", grab) { panel.settingsOpen = false }
+    Segments(listOf("Kacheln", "Radio", "Wecker", "Gerät"), page, listOf("page-tiles", "page-radio", "page-wake", "page-device")) { page = it }
+    when (page) {
+        0 -> TilesPage(panel)
+        1 -> StationsPage(panel)
+        2 -> WakePage(panel)
+        else -> DevicePage(panel)
+    }
+}
+
+@Composable
+private fun ColumnScope.Page(content: @Composable () -> Unit) {
+    Column(
+        Modifier.weight(1f).fillMaxWidth().padding(top = 8.dp).verticalScroll(rememberScrollState()).padding(bottom = 28.dp),
+        Arrangement.spacedBy(8.dp),
+    ) { content() }
+}
+
+@Composable
+private fun Group(title: String) {
+    Label(title, 14, Modifier.padding(top = 20.dp, bottom = 4.dp), C.dim, FontWeight.Medium)
+}
+
+/** A line that is on or off. */
+@Composable
+private fun Toggle(id: String, name: String, detail: String?, on: Boolean, onClick: () -> Unit) {
+    Target(id, onClick, Modifier.fillMaxWidth().height(72.dp), color = if (on) C.high else C.low, shape = RoundedCornerShape(24.dp), align = Alignment.CenterStart) {
+        Row(Modifier.padding(horizontal = 20.dp), Arrangement.spacedBy(16.dp), Alignment.CenterVertically) {
+            Column(Modifier.weight(1f)) {
+                Label(name, 20, weight = FontWeight.Medium)
+                if (detail != null) Label(detail, 14, color = C.faint)
+            }
+            Box(Modifier.size(32.dp).background(if (on) C.accent else C.raised, CircleShape), Alignment.Center) {
+                if (on) Icon("check", color = C.ink, size = 20.dp)
+            }
+        }
+    }
+}
+
+// ---------------------------------------------------------------- tiles
+
+@Composable
+private fun ColumnScope.TilesPage(panel: Panel) {
+    LaunchedEffect(Unit) { if (panel.serverSet) panel.loadEntities() }
+    var find by remember { mutableStateOf("") }
+    Page {
+        Group("Von diesem Gerät")
+        OWN.forEach { (id, name) -> Toggle("own:$id", name, null, id !in panel.hidden) { panel.toggleOwn(id) } }
+        if (!panel.serverSet) return@Page
+        Group("Aus Home Assistant")
+        panel.entityProblem?.let { Label(it, 16, color = C.text, lines = 2) }
+        val all = panel.entities ?: return@Page Label("lädt …", 16, color = C.faint)
+        val names = all.toMap()
+        panel.shown.forEach { id -> Toggle("ha:$id", names[id] ?: id, id, true) { panel.toggleEntity(id) } }
+        Field("Kachel hinzufügen", find, "z. B. Kühlschrank, Licht, Steckdose", "Name oder Entität aus Home Assistant", KeyboardType.Text) { find = it }
+        val words = find.trim().lowercase()
+        if (words.length >= 2) {
+            all.filter { (id, name) -> id !in panel.shown && (words in name.lowercase() || words in id) }.take(30)
+                .forEach { (id, name) -> Toggle("ha:$id", name, id, false) { panel.toggleEntity(id) } }
+        }
+    }
+}
+
+// ---------------------------------------------------------------- stations
+
+@Composable
+private fun ColumnScope.StationsPage(panel: Panel) {
+    val radio = panel.radio
+    var find by remember { mutableStateOf("") }
+    var found by remember { mutableStateOf<List<Station>>(emptyList()) }
+    var said by remember { mutableStateOf<String?>(null) }
+    // Asks the directory once the hand has stopped typing.
+    LaunchedEffect(find) {
+        val name = find.trim()
+        if (name.length < 3) {
+            found = emptyList()
+            said = null
+            return@LaunchedEffect
+        }
+        delay(700)
+        said = "sucht …"
+        val answer = withContext(Dispatchers.IO) { runCatching { radio.search(name) } }
+        found = answer.getOrDefault(emptyList())
+        said = if (answer.isFailure) "Das Senderverzeichnis antwortet nicht" else if (found.isEmpty()) "Nichts gefunden" else null
+    }
+    Page {
+        Group("Deine Sender")
+        val list = radio.stations
+        list.forEachIndexed { i, station ->
+            Row(Modifier.fillMaxWidth().height(72.dp), Arrangement.spacedBy(8.dp)) {
+                Row(
+                    Modifier.weight(1f).fillMaxHeight().glass(C.low, RoundedCornerShape(24.dp)).padding(horizontal = 12.dp),
+                    Arrangement.spacedBy(12.dp), Alignment.CenterVertically,
+                ) {
+                    Art(radio.logos[station.name], Modifier.size(48.dp), 10.dp)
+                    Label(station.name, 20, Modifier.weight(1f), weight = FontWeight.Medium)
+                }
+                Target("station-up:$i", { radio.move(station, -1) }, Modifier.size(72.dp), i > 0, shape = CircleShape) {
+                    Icon("down", Modifier.rotate(180f), color = C.dim)
+                }
+                Target("station-out:$i", { radio.remove(station) }, Modifier.size(72.dp), shape = CircleShape) { Icon("minus", color = C.dim) }
+            }
+        }
+        Field("Sender hinzufügen", find, "Name, z. B. Radio Zlín", "Aus dem freien Verzeichnis radio-browser.info", KeyboardType.Text) { find = it }
+        said?.let { Label(it, 16, color = C.faint) }
+        found.forEachIndexed { i, station ->
+            val have = list.any { it.url == station.url }
+            Toggle("station-add:$i", station.name, null, have) { if (!have) radio.add(station) }
+        }
+        Action("stations-reset", "Ursprüngliche Sender", C.raised, C.text, Modifier.padding(top = 20.dp).fillMaxWidth().height(76.dp), onClick = radio::reset)
+    }
+}
+
+// ---------------------------------------------------------------- radio alarm
+
+@Composable
+private fun ColumnScope.WakePage(panel: Panel) {
+    val on = panel.wakeOn
+    val time = "%02d:%02d".format(panel.wakeAt / 60, panel.wakeAt % 60)
+    val days = DAYS.filterIndexed { i, _ -> panel.wakeDays and (1 shl i) != 0 }.joinToString(" ").ifEmpty { "an keinem Tag" }
+    Page {
+        Toggle("wake-on", "Radiowecker", if (on) "$time  ·  $days" else "aus", on) { panel.setWake(on = !on) }
+        Group("Uhrzeit")
+        Row(Modifier.fillMaxWidth().height(112.dp).then(spot("wake-time")).glass(C.low, RoundedCornerShape(32.dp)).padding(horizontal = 12.dp), Arrangement.spacedBy(8.dp), Alignment.CenterVertically) {
+            Target("wake-hour-", { panel.setWake(at = panel.wakeAt - 60) }, Modifier.size(72.dp), shape = CircleShape) { Icon("minus") }
+            Target("wake-hour+", { panel.setWake(at = panel.wakeAt + 60) }, Modifier.size(72.dp), shape = CircleShape) { Icon("plus") }
+            Label(time, 56, Modifier.weight(1f), weight = FontWeight.Medium, align = TextAlign.Center)
+            Target("wake-min-", { panel.setWake(at = panel.wakeAt - 5) }, Modifier.size(72.dp), shape = CircleShape) { Icon("minus") }
+            Target("wake-min+", { panel.setWake(at = panel.wakeAt + 5) }, Modifier.size(72.dp), shape = CircleShape) { Icon("plus") }
+        }
+        Label("Links die Stunden, rechts die Minuten  ·  der Knopf stellt in 5-Minuten-Schritten", 14, color = C.faint, lines = 2)
+        Group("Tage")
+        Row(Modifier.fillMaxWidth().height(64.dp), Arrangement.spacedBy(8.dp)) {
+            DAYS.forEachIndexed { i, day ->
+                val set = panel.wakeDays and (1 shl i) != 0
+                Target("wake-day:$i", { panel.setWake(days = panel.wakeDays xor (1 shl i)) }, Modifier.weight(1f).fillMaxHeight(), color = if (set) C.high else C.low, shape = CircleShape) {
+                    Label(day, 18, color = if (set) C.text else C.dim, weight = FontWeight.Medium)
+                }
+            }
+        }
+        Group("Sender")
+        val chosen = panel.radio.stations.firstOrNull { it.name == panel.wakeStation } ?: panel.radio.stations.firstOrNull()
+        panel.radio.stations.chunked(3).forEachIndexed { r, row ->
+            Row(Modifier.fillMaxWidth().height(64.dp), Arrangement.spacedBy(8.dp)) {
+                row.forEachIndexed { c, station ->
+                    val set = station === chosen
+                    Target("wake-station:${r * 3 + c}", { panel.setWake(station = station.name) }, Modifier.weight(1f).fillMaxHeight(), color = if (set) C.high else C.low, shape = RoundedCornerShape(20.dp)) {
+                        Label(station.name, 16, color = if (set) C.text else C.dim, weight = FontWeight.Medium)
+                    }
+                }
+                repeat(3 - row.size) { Spacer(Modifier.weight(1f)) }
+            }
+        }
+        Label("Der Wecker ruft zuerst den Bluetooth-Lautsprecher; meldet der sich nicht, spielt das Gerät selbst. Aus geht es im Radio.", 14, Modifier.padding(top = 12.dp), C.faint, lines = 3)
+    }
+}
+
+// ---------------------------------------------------------------- the cooker
+
+@Composable
+private fun ColumnScope.DevicePage(panel: Panel) {
+    val context = LocalContext.current
+    val app = context.applicationContext as App
+    val focus = LocalFocusManager.current
+    var core by remember { mutableStateOf("") }
+    var link by remember { mutableStateOf("") }
+    LaunchedEffect(panel.settingsOpen) {
+        core = app.core
+        link = app.link
+        focus.clearFocus() // puts the keyboard away with the sheet
+    }
+    val save = {
+        app.configure(link, core)
+        panel.refresh()
+        panel.settingsOpen = false
+    }
+    Field("OpenCook-Server", core, "http://192.168.1.10:8080", "Bringt Rezepte und die Kacheln aus Home Assistant auf diesen Bildschirm") { core = it }
+    Field("Anschluss zum Gerät", link, App.DEFAULT_LINK, "Die serielle Schnittstelle des Kochroboters") { link = it }
+    Label(
+        app.address()?.let { "Home Assistant erreicht den Kochroboter unter $it" } ?: "Kein Netzwerk",
+        16, Modifier.padding(top = 24.dp), C.dim, lines = 2,
+    )
+    Action("save", "Speichern", C.accent, C.ink, Modifier.padding(top = 24.dp).fillMaxWidth().height(76.dp), onClick = save)
+    Spacer(Modifier.weight(1f))
+    Row(Modifier.padding(bottom = 28.dp).fillMaxWidth().height(64.dp), Arrangement.spacedBy(12.dp)) {
+        val open = { intent: Intent -> runCatching { context.startActivity(intent.addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)) } }
+        val small = Modifier.weight(1f).fillMaxHeight()
+        // The way back: the maker's app, which takes over the serial port while it is in front.
+        Target("stock", { open(Intent(Intent.ACTION_MAIN).addCategory(Intent.CATEGORY_HOME).setPackage(App.STOCK_APP)) }, small, color = C.raised) {
+            Label("Original-App öffnen", 16, weight = FontWeight.Medium)
+        }
+        Target("system", { open(Intent(Settings.ACTION_SETTINGS)) }, small, color = C.raised) {
+            Label("Android-Einstellungen", 16, weight = FontWeight.Medium)
+        }
+    }
+}
+
+@Composable
+private fun Field(label: String, value: String, example: String, help: String, type: KeyboardType = KeyboardType.Uri, onChange: (String) -> Unit) {
+    Label(label, 14, Modifier.padding(top = 20.dp, bottom = 8.dp), C.dim, FontWeight.Medium)
+    BasicTextField(
+        value,
+        onChange,
+        Modifier.fillMaxWidth().glass(C.low, RoundedCornerShape(24.dp)).padding(20.dp),
+        textStyle = TextStyle(color = C.text, fontSize = 20.sp, fontFamily = Figtree),
+        keyboardOptions = KeyboardOptions(keyboardType = type, imeAction = ImeAction.Done, autoCorrectEnabled = false),
+        singleLine = true,
+        cursorBrush = SolidColor(C.accent),
+        decorationBox = { inner ->
+            Box {
+                if (value.isEmpty()) Label(example, 20, color = C.faint)
+                inner()
+            }
+        },
+    )
+    Label(help, 14, Modifier.padding(top = 8.dp), C.faint, lines = 2)
+}
