@@ -221,3 +221,12 @@ PYTHONPATH=core python tools/android_vectors.py   # Testvektoren für den Kotlin
 - 2026-12-16: `converters/web.py`: Syntaxfehler behoben und committet. Die Sperrliste ist seit e1d88b1 (Nutzer) leer
   und robots.txt wird nicht geprüft; die zugehörigen Tests sind `xfail(strict=True)` markiert. README beschreibt
   noch die Sperre – Entscheidung liegt beim Nutzer (Empfehlung: Sperre wiederherstellen, siehe Rezeptwelt/MixBuch-AGB).
+- 2026-12-16: OpenCook ist Start-App, Neustart geprüft (startet direkt in OpenCook, hält `/dev/ttyS2`, Netz-ADB kommt
+  ohne Werkzeug wieder). Nach dem Start lag aber die Werks-Ziffernmaske („请输入操作码“, Fenster von `cvte.mid.factory`,
+  TYPE_PHONE, nimmt Berührungen) über allem. Auslöser: `com.cvte.systemcontrol` schickt bei JEDER WLAN-Verbindung
+  `cvte.mid.factory.externOperation.backdoor.request`, wenn die SSID dem Werksnamen entspricht – Bimbis WLAN heißt so.
+  Code 1123 öffnet das ADB-Werkzeug und schließt die Maske (dort nichts drücken, „NORMAL“ schaltet Netz-ADB ab),
+  退出 schließt sie nur. Zweiter Weg: Tipp-Geste in den Ecken (`SystemGesturesPointerEventListener.CvteTriggerBackdoor`,
+  Log-Tag `lzq_backdoor`). Die App kann das fremde Fenster nicht entfernen → Bimbi ins normale WLAN, Netz-ADB braucht
+  den Werksnamen dank `persist.adb.tcp.port` nicht mehr. Analyse (jadx/dexdump) liegt in `research/private/`.
+
