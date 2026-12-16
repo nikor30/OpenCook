@@ -142,6 +142,17 @@
           </div>
           <div class="picker" id="ha-list"></div>
           <p class="muted" id="ha-count"></p>
+          <h2 style="margin-top: 20px">Warnungen</h2>
+          <p class="muted">
+            Ist einer dieser Sensoren länger als eine Minute an, zeigt der
+            Bildschirm einen Hinweis (ohne Ton).
+          </p>
+          <div class="picker" id="alert-list"></div>
+          <h2 style="margin-top: 20px">Einkaufsliste</h2>
+          <div class="field">
+            <select id="shopping" aria-label="Einkaufsliste"></select>
+          </div>
+          <p class="muted">Rezepte schreiben ihre Zutaten auf diese Liste.</p>
         </div>
         <p class="muted">
           Das Token bleibt auf diesem Server; der Bildschirm sieht nur die
@@ -232,6 +243,8 @@
           ? "Token gespeichert. Leer lassen, um es zu behalten."
           : "In Home Assistant: Profil → Sicherheit → Langlebige Zugangstoken.";
         chosen = settings.ha_entities.slice();
+        alerting = settings.ha_alerts.slice();
+        shopping = settings.ha_shopping;
         if (settings.ha_url && settings.ha_token_set) loadEntities();
         else $("ha-pick").hidden = true;
       }
@@ -240,6 +253,58 @@
       const MAX_TILES = 18;
       let chosen = [];
       let options = [];
+      let alerting = [];
+      let shopping = "";
+
+      function renderExtras() {
+        const rows = options
+          .filter((o) => o.entity_id.indexOf("binary_sensor.") === 0)
+          .map((o) => {
+            const box = document.createElement("input");
+            box.type = "checkbox";
+            box.checked = alerting.includes(o.entity_id);
+            box.addEventListener("change", async () => {
+              const before = alerting;
+              alerting = box.checked
+                ? alerting.concat(o.entity_id)
+                : alerting.filter((a) => a !== o.entity_id);
+              try {
+                await save({ ha_alerts: alerting });
+              } catch (err) {
+                alerting = before;
+                box.checked = !box.checked;
+                show($("ha-result"), "error", err.message);
+              }
+            });
+            const row = document.createElement("label");
+            row.className = "switch";
+            row.append(o.name, box);
+            return row;
+          });
+        $("alert-list").replaceChildren(...rows);
+        const none = document.createElement("option");
+        none.value = "";
+        none.textContent = "Keine";
+        const lists = options
+          .filter((o) => o.entity_id.indexOf("todo.") === 0)
+          .map((o) => {
+            const item = document.createElement("option");
+            item.value = o.entity_id;
+            item.textContent = o.name;
+            return item;
+          });
+        $("shopping").replaceChildren(none, ...lists);
+        $("shopping").value = shopping;
+      }
+      $("shopping").addEventListener("change", async () => {
+        try {
+          shopping = (await save({ ha_shopping: $("shopping").value })).settings
+            .ha_shopping;
+        } catch (err) {
+          $("shopping").value = shopping;
+          show($("ha-result"), "error", err.message);
+        }
+      });
 
       function renderEntities() {
         const words = $("ha-filter").value.trim().toLowerCase();
@@ -288,6 +353,7 @@
         if (!r.ok) return show($("ha-result"), "warn", data.detail);
         options = data;
         renderEntities();
+        renderExtras();
       }
       $("ha-filter").addEventListener("input", renderEntities);
 

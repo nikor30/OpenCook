@@ -17,6 +17,10 @@ class Press(BaseModel):
     entity_id: str
 
 
+class Shopping(BaseModel):
+    items: list[str] = Field(min_length=1, max_length=50)
+
+
 class Media(BaseModel):
     entity_id: str
     action: Literal["play_pause", "next", "previous", "volume"]
@@ -59,6 +63,20 @@ def make_router(
             raise HTTPException(422, "Die Lautstärke fehlt.")
         try:
             await ha.media(current, body.entity_id, body.action, body.volume)
+        except httpx.HTTPError as err:
+            raise HTTPException(502, "Home Assistant hat nicht geantwortet.") from err
+        return Response(status_code=204)
+
+    @router.post("/shopping", status_code=204)
+    async def shopping(body: Shopping) -> Response:
+        current = settings()
+        if not current.ha_shopping:
+            raise HTTPException(409, "Es ist keine Einkaufsliste ausgewählt.")
+        items = [i.strip() for i in body.items if i.strip()]
+        if not items or any(len(i) > 200 for i in items):
+            raise HTTPException(422, "Jeder Eintrag hat 1 bis 200 Zeichen.")
+        try:
+            await ha.add_items(current, items)
         except httpx.HTTPError as err:
             raise HTTPException(502, "Home Assistant hat nicht geantwortet.") from err
         return Response(status_code=204)

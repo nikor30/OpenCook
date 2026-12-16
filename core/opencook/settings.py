@@ -33,6 +33,13 @@ class DeviceSettings(BaseModel):
     ha_entities: list[str] = []
     # Sensors that say someone is in the kitchen; while none is on, the cooker's screen rests.
     ha_wake: list[str] = []
+    # Binary sensors that warn on the screen once they have been on for a while.
+    ha_alerts: list[str] = []
+    # The to-do list that recipes add their ingredients to.
+    ha_shopping: str = ""
+    # Mealie keeps the recipes; the core copies them every few minutes (env only, like a secret).
+    mealie_url: str = ""
+    mealie_token: str = ""
 
     @property
     def configured(self) -> bool:
@@ -60,6 +67,9 @@ class SettingsUpdate(BaseModel):
     ha_token: str | None = None
     ha_entities: list[str] | None = None
     ha_wake: list[str] | None = None
+    ha_alerts: list[str] | None = None
+    # Empty string removes the shopping list.
+    ha_shopping: str | None = None
 
     @field_validator("serial")
     @classmethod
@@ -91,7 +101,7 @@ class SettingsUpdate(BaseModel):
             raise ValueError("das ist kein Home-Assistant-Zugriffstoken")
         return value
 
-    @field_validator("ha_entities", "ha_wake")
+    @field_validator("ha_entities", "ha_wake", "ha_alerts")
     @classmethod
     def _check_ha_entities(cls, value: list[str] | None) -> list[str] | None:
         if value is None:
@@ -101,6 +111,23 @@ class SettingsUpdate(BaseModel):
             raise ValueError(f"höchstens {MAX_HA_ENTITIES} Entitäten")
         if bad := [v for v in value if not ENTITY_PATTERN.fullmatch(v)]:
             raise ValueError(f"keine gültige Entität: {bad[0]}")
+        return value
+
+    @field_validator("ha_alerts")
+    @classmethod
+    def _check_ha_alerts(cls, value: list[str] | None) -> list[str] | None:
+        if value and (bad := [v for v in value if not v.startswith("binary_sensor.")]):
+            raise ValueError(f"Warnungen kommen nur von binary_sensor.*: {bad[0]}")
+        return value
+
+    @field_validator("ha_shopping")
+    @classmethod
+    def _check_ha_shopping(cls, value: str | None) -> str | None:
+        if value is None:
+            return None
+        value = value.strip().lower()
+        if value and not (ENTITY_PATTERN.fullmatch(value) and value.startswith("todo.")):
+            raise ValueError("die Einkaufsliste ist eine todo.*-Entität")
         return value
 
     @field_validator("ip")
@@ -137,6 +164,8 @@ class SettingsView(BaseModel):
     ha_token_set: bool
     ha_entities: list[str]
     ha_wake: list[str]
+    ha_alerts: list[str]
+    ha_shopping: str
 
     @classmethod
     def of(cls, settings: DeviceSettings) -> SettingsView:
@@ -151,6 +180,8 @@ class SettingsView(BaseModel):
             ha_token_set=bool(settings.ha_token),
             ha_entities=settings.ha_entities,
             ha_wake=settings.ha_wake,
+            ha_alerts=settings.ha_alerts,
+            ha_shopping=settings.ha_shopping,
         )
 
 
@@ -172,6 +203,10 @@ class SettingsStore:
                 ha_token=os.environ.get("OC_HA_TOKEN", ""),
                 ha_entities=[e for e in os.environ.get("OC_HA_ENTITIES", "").split(",") if e],
                 ha_wake=[e for e in os.environ.get("OC_HA_WAKE", "").split(",") if e],
+                ha_alerts=[e for e in os.environ.get("OC_HA_ALERTS", "").split(",") if e],
+                ha_shopping=os.environ.get("OC_HA_SHOPPING", ""),
+                mealie_url=os.environ.get("OC_MEALIE_URL", "").rstrip("/"),
+                mealie_token=os.environ.get("OC_MEALIE_TOKEN", ""),
             ),
         )
 

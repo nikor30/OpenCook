@@ -29,6 +29,7 @@ from opencook.db import make_engine
 from opencook.drivers.base import CookerControl, CookerReader, CookerState
 from opencook.ha.client import HomeAssistant
 from opencook.history import HistoryStore, SessionTracker, Stats
+from opencook.recipes import mealie
 from opencook.recipes.store import RecipeStore
 from opencook.settings import DeviceSettings, SettingsStore, SettingsUpdate, SettingsView
 
@@ -139,6 +140,7 @@ def create_app(
     recipes: RecipeStore | None = None,
     settings_store: SettingsStore | None = None,
     ha_transport: httpx.AsyncBaseTransport | None = None,
+    mealie_transport: httpx.AsyncBaseTransport | None = None,
     panel_hosts: set[str] | None = None,
 ) -> FastAPI:
     if store is None or recipes is None:
@@ -175,15 +177,31 @@ def create_app(
     def control() -> CookerControl | None:
         return poller.reader if isinstance(poller.reader, CookerControl) else None
 
+    async def follow_mealie() -> None:
+        async with httpx.AsyncClient(timeout=30, transport=mealie_transport) as client:
+            while True:
+                settings = settings_store.load()
+                if settings.mealie_url and settings.mealie_token:
+                    try:
+                        report = await mealie.sync(
+                            recipes, settings.mealie_url, settings.mealie_token, client
+                        )
+                        if report.added or report.removed or report.failed:
+                            log.info("Mealie: %s", report)
+                    except (httpx.HTTPError, KeyError, ValueError) as e:
+                        log.warning("Mealie not reachable: %s", e)
+                await asyncio.sleep(mealie.SYNC_EVERY_S)
+
     @asynccontextmanager
     async def lifespan(_: FastAPI) -> AsyncIterator[None]:
-        task = asyncio.create_task(poller.run())
+        tasks = [asyncio.create_task(poller.run()), asyncio.create_task(follow_mealie())]
         try:
             yield
         finally:
-            task.cancel()
-            with contextlib.suppress(asyncio.CancelledError):
-                await task
+            for task in tasks:
+                task.cancel()
+                with contextlib.suppress(asyncio.CancelledError):
+                    await task
             await ha.close()
 
     app = FastAPI(title="OpenCook", lifespan=lifespan)

@@ -73,7 +73,7 @@ def test_writable_routes_only_touch_local_data(tmp_path: Path) -> None:
     }
 
     # Local data (configuration, recipes, the cook-mode run), control of the cooker (presence
-    # rule: test_control), presses and music on chosen Home Assistant entities (test_home).
+    # rule: test_control), presses, music and the shopping list in Home Assistant (test_home).
     assert writable == {
         ("/api/control/start", "POST"),
         ("/api/control/resume", "POST"),
@@ -87,6 +87,7 @@ def test_writable_routes_only_touch_local_data(tmp_path: Path) -> None:
         ("/api/control/message", "DELETE"),
         ("/api/home/press", "POST"),
         ("/api/home/media", "POST"),
+        ("/api/home/shopping", "POST"),
         ("/api/recipes/{recipe_id}/image", "PUT"),
         ("/api/settings", "PUT"),
         ("/api/recipes", "POST"),
@@ -141,6 +142,8 @@ def test_settings_never_return_the_token(tmp_path: Path) -> None:
         "ha_token_set": False,
         "ha_entities": [],
         "ha_wake": [],
+        "ha_alerts": [],
+        "ha_shopping": "",
     }
 
 

@@ -9,6 +9,7 @@ from __future__ import annotations
 
 import asyncio
 import contextlib
+import re
 import time
 from collections.abc import Callable
 from datetime import UTC, date, datetime
@@ -42,6 +43,19 @@ MEDIA: dict[str, str] = {
 }
 RING_S = 90  # how long a ring at the door counts as "someone is there"
 SEEN_S = 30  # a motion sensor that just went off still counts: the screen asks every 2 s
+ALERT_AFTER_S = 60  # a door opened for a moment is no news; one left open is
+# binary_sensor device_class → what the warning says
+ALERT_TEXT = {
+    "door": "Tür offen",
+    "window": "Fenster offen",
+    "garage_door": "Tor offen",
+    "opening": "offen",
+    "moisture": "Wasser erkannt",
+    "smoke": "Rauch erkannt",
+    "gas": "Gas erkannt",
+    "problem": "Störung",
+}
+ALERT_SUFFIX = re.compile(r"\s+(door open|door|tür)$", re.IGNORECASE)
 SHOWN_DOMAINS = {
     *PRESS,
     "camera",
@@ -57,6 +71,7 @@ SHOWN_DOMAINS = {
     "lock",
     "alarm_control_panel",
     "sun",
+    "todo",
 }
 WEATHER = {
     "sunny": ("sun", "Sonnig"),
@@ -126,6 +141,7 @@ DOMAIN_ICONS = {
     "lock": "lock",
     "alarm_control_panel": "lock",
     "sun": "sun",
+    "todo": "list",
 }
 STATES_DE = {
     "on": "An",
@@ -189,6 +205,10 @@ class HomeView(BaseModel):
     tiles: list[Tile] = []
     # Someone is in the kitchen, says a chosen sensor; None when no sensor can tell.
     present: bool | None = None
+    # Warnings for the screen, e.g. "Kühlschrank: Tür offen".
+    alerts: list[str] = []
+    # A shopping list is chosen: recipes can add their ingredients.
+    shopping: bool = False
 
 
 class EntityOption(BaseModel):
@@ -277,6 +297,8 @@ def tile(entity: dict[str, Any], today: date) -> Tile:
     elif domain == "calendar":
         out.value = str(attrs.get("message") or "Kein Termin")
         out.detail = _when(str(attrs.get("start_time", "")), bool(attrs.get("all_day")), today)
+    elif domain == "todo":
+        out.value = f"{state} offen"
     elif domain == "timer" and state == "active":
         with contextlib.suppress(ValueError):
             out.until = datetime.fromisoformat(str(attrs.get("finishes_at")))
@@ -297,6 +319,24 @@ def present(sensors: list[dict[str, Any]], now: datetime) -> bool | None:
             return False
 
     return any(s["state"] == "on" or recent(s) for s in known)
+
+
+def alerts(sensors: list[dict[str, Any]], now: datetime) -> list[str]:
+    """A line for every chosen sensor that has been on for at least ALERT_AFTER_S."""
+    out = []
+    for sensor in sensors:
+        if sensor.get("state") != "on":
+            continue
+        try:
+            changed = datetime.fromisoformat(str(sensor.get("last_changed")))
+            if (now - changed).total_seconds() < ALERT_AFTER_S:
+                continue
+        except (ValueError, TypeError):  # no time: it is on, so say so
+            pass
+        attrs = sensor.get("attributes") or {}
+        name = ALERT_SUFFIX.sub("", str(attrs.get("friendly_name") or sensor["entity_id"]))
+        out.append(f"{name}: {ALERT_TEXT.get(str(attrs.get('device_class')), 'meldet sich')}")
+    return out
 
 
 def door(entities: list[dict[str, Any]], now: datetime) -> Door | None:
@@ -337,7 +377,15 @@ class HomeAssistant:
     async def view(self, settings: DeviceSettings) -> HomeView:
         if not (settings.ha_url and settings.ha_token):
             return HomeView(configured=False)
-        key = (settings.ha_url, *settings.ha_entities, "", *settings.ha_wake)
+        key = (
+            settings.ha_url,
+            *settings.ha_entities,
+            "",
+            *settings.ha_wake,
+            "",
+            *settings.ha_alerts,
+            settings.ha_shopping,
+        )
         if self._cache and self._cache[1] == key and time.monotonic() - self._cache[0] < CACHE_S:
             return self._cache[2]
         view = await self._fetch(settings)
@@ -358,6 +406,7 @@ class HomeAssistant:
         try:
             entities = list(await asyncio.gather(*(one(e) for e in settings.ha_entities)))
             sensors = list(await asyncio.gather(*(one(e) for e in settings.ha_wake)))
+            warnings = list(await asyncio.gather(*(one(e) for e in settings.ha_alerts)))
             tiles = [
                 tile(e, self._today())
                 for e in entities
@@ -382,6 +431,8 @@ class HomeAssistant:
             door=door(entities, self._now()),
             tiles=[t for t in tiles if t is not weather],
             present=present(sensors, self._now()),
+            alerts=alerts(warnings, self._now()),
+            shopping=bool(settings.ha_shopping),
         )
 
     async def media(
@@ -399,6 +450,17 @@ class HomeAssistant:
             json=data,
         )
         response.raise_for_status()
+        self._cache = None
+
+    async def add_items(self, settings: DeviceSettings, items: list[str]) -> None:
+        """Put each item on the chosen shopping list. The caller checks one is chosen."""
+        for item in items:
+            response = await self._client.post(
+                f"{settings.ha_url}/api/services/todo/add_item",
+                headers=self._headers(settings),
+                json={"entity_id": settings.ha_shopping, "item": item},
+            )
+            response.raise_for_status()
         self._cache = None
 
     async def image(self, settings: DeviceSettings, entity_id: str) -> tuple[bytes, str]:

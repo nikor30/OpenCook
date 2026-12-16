@@ -8,7 +8,7 @@ import httpx
 from fastapi.testclient import TestClient
 
 from opencook.api.app import create_app
-from opencook.ha.client import Door, door, present, tile
+from opencook.ha.client import Door, alerts, door, present, tile
 from opencook.settings import DeviceSettings, SettingsStore
 
 FAKE_HA_KEY = "x" * 40  # obviously fake access token
@@ -220,3 +220,76 @@ def test_music_and_the_door_picture_go_through_the_core(tmp_path: Path) -> None:
             {"entity_id": radio, "volume_level": 0.3},
         ),
     ]
+
+
+def test_a_door_left_open_warns_after_a_minute() -> None:
+    now = datetime(2026, 12, 15, 18, 0, tzinfo=UTC)
+
+    def sensor(state: str, changed: str, name: str, kind: str = "door") -> dict[str, object]:
+        attributes = {"friendly_name": name, "device_class": kind}
+        return {
+            "entity_id": "binary_sensor.x",
+            "state": state,
+            "last_changed": changed,
+            "attributes": attributes,
+        }
+
+    a_while = "2026-12-15T17:58:00+00:00"
+    assert alerts([sensor("on", "2026-12-15T17:59:30+00:00", "Kühlschrank Door open")], now) == []
+    assert alerts([sensor("off", a_while, "Kühlschrank Door open")], now) == []
+    assert alerts(
+        [
+            sensor("on", a_while, "Kühlschrank Door open"),
+            sensor("on", a_while, "Keller Tür"),
+            sensor("on", a_while, "Waschmaschine", "moisture"),
+            sensor("on", a_while, "Etwas", "vibration"),
+        ],
+        now,
+    ) == [
+        "Kühlschrank: Tür offen",
+        "Keller: Tür offen",
+        "Waschmaschine: Wasser erkannt",
+        "Etwas: meldet sich",
+    ]
+
+
+def test_warnings_and_the_shopping_list_are_chosen_in_the_settings(tmp_path: Path) -> None:
+    ha = FakeHA()
+    with make(tmp_path, ha, ha_entities=["light.kueche"]) as c:
+        bad = [
+            c.put("/api/settings", json=body).status_code
+            for body in ({"ha_alerts": ["light.kueche"]}, {"ha_shopping": "light.kueche"})
+        ]
+        unset = c.post("/api/home/shopping", json={"items": ["Mehl"]}).status_code
+        saved = c.put(
+            "/api/settings",
+            json={"ha_alerts": ["binary_sensor.tuer"], "ha_shopping": "todo.Einkauf "},
+        ).json()["settings"]
+        home = c.get("/api/home").json()
+        codes = [
+            c.post("/api/home/shopping", json=body).status_code
+            for body in (
+                {"items": [" ", ""]},
+                {"items": []},
+                {"items": [" 500 g Mehl ", "", "Eier"]},
+            )
+        ]
+
+    assert bad == [422, 422]
+    assert unset == 409
+    assert (saved["ha_alerts"], saved["ha_shopping"]) == (["binary_sensor.tuer"], "todo.einkauf")
+    assert (home["shopping"], home["alerts"]) == (True, [])
+    assert codes == [422, 422, 204]
+    assert ha.calls == [
+        (
+            "POST",
+            "/api/services/todo/add_item",
+            {"entity_id": "todo.einkauf", "item": "500 g Mehl"},
+        ),
+        ("POST", "/api/services/todo/add_item", {"entity_id": "todo.einkauf", "item": "Eier"}),
+    ]
+
+
+def test_a_todo_list_shows_how_much_is_open() -> None:
+    t = tile({"entity_id": "todo.einkauf", "state": "3", "attributes": {}}, date(2026, 12, 15))
+    assert (t.value, t.icon) == ("3 offen", "list")
