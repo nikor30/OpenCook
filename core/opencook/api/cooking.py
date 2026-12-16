@@ -5,7 +5,7 @@ from __future__ import annotations
 from datetime import UTC, datetime
 from uuid import UUID
 
-from fastapi import APIRouter, HTTPException, Response
+from fastapi import APIRouter, HTTPException, Request, Response
 from pydantic import BaseModel, Field
 
 from opencook.converters import schema_org, thermomix_text, web
@@ -17,6 +17,15 @@ from opencook.runner.run import CookRun
 
 # Manual runs show up as "Handbuch" on the device; during cook mode they belong to the recipe.
 MANUAL_COOK_NAME = "Handbuch"
+
+
+MAX_IMAGE_BYTES = 4 * 1024 * 1024
+# What a picture starts with, by media type: the header alone is not believed.
+IMAGE_STARTS = {
+    "image/jpeg": b"\xff\xd8\xff",
+    "image/png": b"\x89PNG\r\n\x1a\n",
+    "image/webp": b"RIFF",
+}
 
 
 class RecipeOut(BaseModel):
@@ -215,6 +224,28 @@ def make_router(
     async def delete_recipe(recipe_id: UUID) -> Response:
         if not recipes.delete(recipe_id):
             raise HTTPException(404, "Rezept nicht gefunden.")
+        return Response(status_code=204)
+
+    @router.get("/recipes/{recipe_id}/image")
+    async def get_image(recipe_id: UUID) -> Response:
+        found = recipes.image(recipe_id)
+        if found is None:
+            raise HTTPException(404, "Dieses Rezept hat kein Bild.")
+        return Response(found[0], media_type=found[1], headers={"Cache-Control": "no-cache"})
+
+    @router.put("/recipes/{recipe_id}/image", status_code=204)
+    async def put_image(recipe_id: UUID, request: Request) -> Response:
+        """The body is the picture itself (JPEG, PNG or WebP)."""
+        load(recipe_id)
+        kind = request.headers.get("content-type", "").split(";")[0].strip().lower()
+        if int(request.headers.get("content-length") or 0) > MAX_IMAGE_BYTES:
+            raise HTTPException(413, "Das Bild ist größer als 4 MB.")
+        data = await request.body()
+        if len(data) > MAX_IMAGE_BYTES:
+            raise HTTPException(413, "Das Bild ist größer als 4 MB.")
+        if kind not in IMAGE_STARTS or not data.startswith(IMAGE_STARTS[kind]):
+            raise HTTPException(415, "Bitte ein Bild als JPEG, PNG oder WebP.")
+        recipes.put_image(recipe_id, data, kind)
         return Response(status_code=204)
 
     @router.get("/cook")

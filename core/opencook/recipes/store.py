@@ -23,6 +23,16 @@ class RecipeRow(SQLModel, table=True):
     updated_at: datetime
 
 
+class RecipeImageRow(SQLModel, table=True):
+    """The picture of a recipe, kept beside it so one file holds everything."""
+
+    __tablename__ = "recipe_image"
+
+    recipe_id: str = Field(primary_key=True)
+    kind: str  # the media type, e.g. image/jpeg
+    data: bytes
+
+
 class CookRunRow(SQLModel, table=True):
     """At most one active cook run (id 1)."""
 
@@ -41,6 +51,7 @@ class RecipeSummary(BaseModel):
     machine_steps: int
     duration_s: int
     updated_at: datetime
+    image: bool = False
 
 
 def summarize(recipe: Recipe, updated_at: datetime) -> RecipeSummary:
@@ -69,7 +80,9 @@ class RecipeStore:
     def list(self) -> list[RecipeSummary]:
         with Session(self._engine) as db:
             rows = db.exec(select(RecipeRow).order_by(col(RecipeRow.title))).all()
-            return [summarize(Recipe.model_validate_json(r.body), r.updated_at) for r in rows]
+            pictured = set(db.exec(select(RecipeImageRow.recipe_id)).all())
+            found = [summarize(Recipe.model_validate_json(r.body), r.updated_at) for r in rows]
+            return [s.model_copy(update={"image": str(s.id) in pictured}) for s in found]
 
     def get(self, recipe_id: UUID) -> Recipe | None:
         with Session(self._engine) as db:
@@ -93,8 +106,20 @@ class RecipeStore:
             if row is None:
                 return False
             db.delete(row)
+            if image := db.get(RecipeImageRow, str(recipe_id)):
+                db.delete(image)
             db.commit()
             return True
+
+    def image(self, recipe_id: UUID) -> tuple[bytes, str] | None:
+        with Session(self._engine) as db:
+            row = db.get(RecipeImageRow, str(recipe_id))
+            return (row.data, row.kind) if row else None
+
+    def put_image(self, recipe_id: UUID, data: bytes, kind: str) -> None:
+        with Session(self._engine) as db:
+            db.merge(RecipeImageRow(recipe_id=str(recipe_id), kind=kind, data=data))
+            db.commit()
 
     def load_run(self) -> CookRun | None:
         with Session(self._engine) as db:

@@ -117,6 +117,11 @@
           <label for="tags">Schlagworte (mit Komma getrennt)</label>
           <input type="text" id="tags" placeholder="mittag, vegetarisch" />
         </div>
+        <div class="field" id="picture-field" hidden>
+          <label for="picture">Bild (JPEG, PNG oder WebP, höchstens 4 MB)</label>
+          <img id="picture-shown" alt="" hidden style="max-width: 240px; border-radius: 12px; display: block; margin-bottom: 8px" />
+          <input type="file" id="picture" accept="image/jpeg,image/png,image/webp" />
+        </div>
       </section>
 
       <section class="card">
@@ -560,6 +565,27 @@
         button.addEventListener("click", () => addStep(button.dataset.add));
       }
 
+      // The picture is saved at once, on its own: it is not part of the recipe's text.
+      function showPicture() {
+        $("picture-field").hidden = false;
+        const shown = $("picture-shown");
+        shown.onload = () => (shown.hidden = false);
+        shown.onerror = () => (shown.hidden = true);
+        shown.src = `/api/recipes/${recipe.id}/image?${Date.now()}`;
+      }
+
+      $("picture").addEventListener("change", async (event) => {
+        const file = event.target.files[0];
+        if (!file) return;
+        const response = await fetch(`/api/recipes/${recipe.id}/image`, {
+          method: "PUT",
+          body: file,
+          headers: { "Content-Type": file.type },
+        });
+        if (response.ok) showPicture();
+        else show("error", (await response.json()).detail || "Das Bild wurde nicht gespeichert.");
+      });
+
       async function init() {
         const params = new URLSearchParams(location.search);
         const id = params.get("id");
@@ -589,6 +615,7 @@
           persisted = true;
           const result = await api(`/api/recipes/${id}`);
           recipe = result.recipe;
+          showPicture();
           // The editor works on Bimbi's 20 levels; convert other scales once.
           for (const step of recipe.steps) {
             const speed = step.machine && step.machine.speed;
