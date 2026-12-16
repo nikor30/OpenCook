@@ -112,6 +112,10 @@ Neben dem Kochen kann der Bildschirm, was man in der Küche sonst noch braucht:
 - **Eier im Topf kochen:** Die App führt durch Wasser einfüllen (die Waage zählt mit), Garkorb und
   Start. Die Zeiten (11/13/15 min inkl. Aufheizen) sind Startwerte und noch nicht ausgekocht.
 - **Waage** groß, mit „Auf 0 stellen“.
+- **Rezepte:** Die eigenen Rezepte des Cores als Karten mit Bild; antippen oder mit dem Knopf wählen,
+  Zutaten und Schritte lesen (der Knopf blättert), „Kochen“ startet den Koch-Modus, der dann auf dem
+  Standby Schritt für Schritt führt. Bilder lädt man im Rezept-Editor des Cores hoch (JPEG, PNG oder
+  WebP bis 4 MB); sie liegen in der Datenbank des Cores, nicht im Repo.
 - **Licht, Musik, Haustür** über den Core und Home Assistant: Kacheln für die gewählten Entitäten,
   Lautstärke und Titelwahl für einen `media_player`, und wenn es klingelt (`event` mit Geräteklasse
   `doorbell`), erscheint das Bild der gewählten Kamera – ein Standbild, das sich alle 2 s erneuert.
@@ -148,9 +152,22 @@ Die App bietet auf Port 8080 dieselbe API wie der Core; die Home-Assistant-Integ
 direkt auf das Gerät zeigen. Soll der Core mitlesen (Rezepte, Statistik), unter Einstellungen →
 *Serielle Brücke* `http://<gerät>:8080` eintragen. Zurück zur Hersteller-App: Einstellungen →
 *Original-App öffnen*. Soll das Gerät direkt in OpenCook starten:
-`adb shell pm enable io.github.nikor30.opencook/.Home` und beim nächsten Start OpenCook als
-Start-App wählen (rückgängig mit `pm disable`). Ohne Gerät testen: `tools/simulator.py` starten,
+
+
+```bash
+adb shell pm enable io.github.nikor30.opencook/.Home
+adb shell cmd package set-home-activity io.github.nikor30.opencook/.Home
+# rückgängig:
+adb shell pm disable io.github.nikor30.opencook/.Home
+adb shell cmd package set-home-activity com.chunmi.multicooker3/.ui.main.MainActivity
+```
+
+Die Hersteller-App bleibt installiert und startet ihre Hintergrunddienste weiter; OpenCook beendet
+sie beim Start, damit sie die Schnittstelle nicht mitliest. Ohne Gerät testen: `tools/simulator.py` starten,
 `adb reverse tcp:5300 tcp:<port>` und die App mit `--es link tcp:127.0.0.1:5300` aufrufen.
+
+Bluetooth: Die Firmware kennt nur die Rolle *A2DP-Empfänger*. Das Gerät kann also selbst als
+Lautsprecher dienen, aber keinen Ton an einen anderen Lautsprecher (z. B. ein Küchenradio) senden.
 
 **Hinweis:** Die Weboberfläche hat keine Anmeldung. Jeder im Netz kann den Status sehen, die
 Einstellungen ändern, stoppen und einen Start anfragen – ausgeführt wird ein Start erst nach

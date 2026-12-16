@@ -9,7 +9,7 @@ Fahrplan & Phasen: **KICKSTART.md**. Protokollwissen: **docs/protocol/xiaomi-c3o
 
 ## Status
 - Aktuelle Phase: 5/8 – Koch-Modus (Runner) läuft; Geräte-Oberfläche mit lokaler Steuerung (Panel), HA-Fernsteuerung, Statistik. Phase 0 erledigt 2026-10-05
-- Nächstes Feature der App: Rezept-Browser mit eigenen, kuratierten Rezepten und Bildern (kein Web-Browser). Offen: Bimbi als Lautsprecher über das Sony-Küchenradio (Bluetooth, Koppeln am Gerät nötig).
+- Rezept-Browser in der App fertig (2026-12-16), OpenCook ist Start-App auf Bimbi. Offen: Eierzeiten am echten Gerät auskochen, Musik-Kachel zeigt auf die Wohnzimmer-Soundbar (Nutzer wählt den Player).
 - Offene Kernfragen GELÖST über die ttyS2-Protokollanalyse (docs/protocol/c3os-serial-ttyS2.md):
   Q1 = lokaler Start ist START_COOK_SET 0x80 + CookProfile-Blob (nicht der miIO-recipe-command);
   Q3 Rückwärtslauf = Phase speed type 2; Q7 Live-Gewicht = STATUS_DATA 0x21 Bytes 14–15 (g).
@@ -208,3 +208,16 @@ PYTHONPATH=core python tools/android_vectors.py   # Testvektoren für den Kotlin
   `.venv`, HA-Token beim Start aus dem Tresor, Zustand in `/var/lib/opencook-screen`); die App hat `core` =
   `http://192.168.10.40:8091`. Nach Änderungen am Core: `systemctl restart opencook-screen`. Der Core auf dem Pi
   ist v0.1.0 ohne `/api/home`. 9 Tests in `test_url_import.py`/`test_cook.py` schlagen deshalb fehl.
+- 2026-12-16: `adb shell` auf Bimbi ist root (uid 0); `persist.adb.tcp.port=5555` gesetzt → Netz-ADB übersteht Neustarts.
+  Bluetooth hat nur `A2dpSinkService` (keine A2DP-Quelle): Bimbi kann Lautsprecher SEIN, aber nicht auf das
+  Sony-Radio ausgeben → Thema erledigt. Die Hersteller-App ist System-App (uid 1000) mit BOOT_COMPLETED-Empfänger;
+  ihre Dienste startet Android nach `force-stop` neu, sie liefert auch den miIO-Host (alter Pi-Core) → nicht
+  deaktivieren. OpenCook als Start-App: `pm enable …/.Home` + `cmd package set-home-activity …/.Home`.
+- 2026-12-16: Rezept-Browser (App, `Tools.kt` `RecipesSheet`) liest `/api/recipes`, `/api/recipes/{id}`, Bild über
+  `GET /api/recipes/{id}/image` (Bilder in SQLite-Tabelle `recipe_image`, Upload `PUT` mit Content-Type, max. 4 MB,
+  Magic-Bytes geprüft) und startet mit `POST /api/cook`. Bilder werden in der App mit `inSampleSize` verkleinert
+  (sonst OOM bei Handyfotos). `opencook-screen.service` hat jetzt `OC_SERIAL=http://192.168.10.220:8080`, damit der
+  Koch-Modus dem Gerät folgt; dort liegen die vier selbst geschriebenen Startrezepte (aus den Test-Fixtures).
+- 2026-12-16: `converters/web.py`: Syntaxfehler behoben und committet. Die Sperrliste ist seit e1d88b1 (Nutzer) leer
+  und robots.txt wird nicht geprüft; die zugehörigen Tests sind `xfail(strict=True)` markiert. README beschreibt
+  noch die Sperre – Entscheidung liegt beim Nutzer (Empfehlung: Sperre wiederherstellen, siehe Rezeptwelt/MixBuch-AGB).
