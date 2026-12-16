@@ -17,10 +17,7 @@ import httpx
 
 from opencook import __version__
 
-USER_AGENT = (
-    f"OpenCook/{__version__} "
-    "(https://github.com/nikor30/OpenCook; private recipe import)"
-)
+USER_AGENT = f"OpenCook/{__version__} (https://github.com/nikor30/OpenCook; private recipe import)"
 
 MAX_BYTES = 3 * 1024 * 1024
 MAX_REDIRECTS = 5
@@ -36,7 +33,8 @@ class ImportRefusedError(ValueError):
     """The page may not or cannot be fetched; the message is shown to the user."""
 
 
-async def resolve(host: str) -> listinfos = await asyncio.get_running_loop().getaddrinfo(
+async def resolve(host: str) -> list[str]:
+    infos = await asyncio.get_running_loop().getaddrinfo(
         host,
         None,
         type=socket.SOCK_STREAM,
@@ -74,9 +72,7 @@ def _check_target(url: str) -> str:
     parts = urlsplit(url)
 
     if parts.scheme not in ("http", "https") or not parts.hostname:
-        raise ImportRefusedError(
-            "Bitte eine vollständige Adresse mit https:// angeben."
-        )
+        raise ImportRefusedError("Bitte eine vollständige Adresse mit https:// angeben.")
 
     if reason := blocked_reason(parts.hostname):
         raise ImportRefusedError(
@@ -87,16 +83,15 @@ def _check_target(url: str) -> str:
     return parts.hostname
 
 
-async def _check_network(host: str, resolver: Resolver) -> listtry:
+async def _check_network(host: str, resolver: Resolver) -> list[str]:
+    try:
         addresses = await resolver(host)
     except OSError as err:
         raise ImportRefusedError(f"{host} wurde nicht gefunden.") from err
 
     for address in addresses:
         if not ipaddress.ip_address(address).is_global:
-            raise ImportRefusedError(
-                "Adressen im lokalen Netz werden nicht abgerufen."
-            )
+            raise ImportRefusedError("Adressen im lokalen Netz werden nicht abgerufen.")
 
     return addresses
 
@@ -207,16 +202,12 @@ async def fetch_page(
         try:
             fetched = await _get(client, url, resolver)
         except httpx.HTTPError as err:
-            raise ImportRefusedError(
-                f"Die Seite konnte nicht geladen werden ({err})."
-            ) from err
+            raise ImportRefusedError(f"Die Seite konnte nicht geladen werden ({err}).") from err
 
         status = fetched.response.status_code
 
         if status >= 400:
-            raise ImportRefusedError(
-                f"Die Seite antwortet mit Fehler {status}."
-            )
+            raise ImportRefusedError(f"Die Seite antwortet mit Fehler {status}.")
 
         size_kb = len(fetched.response.content) / 1024
 
