@@ -1,0 +1,5 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+    <!-- Turn the A2DP source role on; the vendor prop persist.bluetooth.a2dp.sink=false turns the sink off. -->
+    <bool name="profile_supported_a2dp">true</bool>
+</resources>

@@ -1,0 +1,7 @@
+<?xml version="1.0" encoding="utf-8"?>
+<manifest xmlns:android="http://schemas.android.com/apk/res/android"
+    package="io.github.nikor30.opencook.btsource">
+    <overlay android:targetPackage="com.android.bluetooth"
+             android:isStatic="true" android:priority="10"/>
+    <application android:hasCode="false"/>
+</manifest>

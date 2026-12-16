@@ -209,8 +209,8 @@ PYTHONPATH=core python tools/android_vectors.py   # Testvektoren für den Kotlin
   `http://192.168.10.40:8091`. Nach Änderungen am Core: `systemctl restart opencook-screen`. Der Core auf dem Pi
   ist v0.1.0 ohne `/api/home`. 9 Tests in `test_url_import.py`/`test_cook.py` schlagen deshalb fehl.
 - 2026-12-16: `adb shell` auf Bimbi ist root (uid 0); `persist.adb.tcp.port=5555` gesetzt → Netz-ADB übersteht Neustarts.
-  Bluetooth hat nur `A2dpSinkService` (keine A2DP-Quelle): Bimbi kann Lautsprecher SEIN, aber nicht auf das
-  Sony-Radio ausgeben → Thema erledigt. Die Hersteller-App ist System-App (uid 1000) mit BOOT_COMPLETED-Empfänger;
+  Bluetooth: Chip AIC8800 kann A2DP-Quelle, CVTE hat sie nur per `profile_supported_a2dp=false` abgeschaltet
+  (siehe Eintrag A2DP-Quelle unten). Die Hersteller-App ist System-App (uid 1000) mit BOOT_COMPLETED-Empfänger;
   ihre Dienste startet Android nach `force-stop` neu, sie liefert auch den miIO-Host (alter Pi-Core) → nicht
   deaktivieren. OpenCook als Start-App: `pm enable …/.Home` + `cmd package set-home-activity …/.Home`.
 - 2026-12-16: Rezept-Browser (App, `Tools.kt` `RecipesSheet`) liest `/api/recipes`, `/api/recipes/{id}`, Bild über
@@ -241,4 +241,23 @@ PYTHONPATH=core python tools/android_vectors.py   # Testvektoren für den Kotlin
   kein falsches Cover. Logos: URLs in `STATIONS`, einmal geladen nach `files/logos/` (nicht im Repo, Markenrecht);
   radio-browser.info hatte für Antenne Bayern (Fremd-Host) und Radio Bob (Bandfoto) falsche Bilder → Senderseiten.
   Home mit Cover: GPU 8,7 ms/Bild (vorher 7,5).
+- 2026-12-16: Bimbi ist jetzt A2DP-QUELLE (Ausgabe auf das Sony-Radio, Nutzer-OK, Sink-Rolle aufgegeben): statisches
+  RRO `/product/overlay/BtSourceOverlay.apk` (`profile_supported_a2dp=true`, Label `vendor_overlay_file`) +
+  `persist.bluetooth.a2dp.sink=false` + Neustart. `/product` ist voll → ext4-Reserve kurz auf 0
+  (`/sys/fs/ext4/dm-2/reserved_clusters`, danach 894). Erste Verbindung fiel nach ~28 s ab (Ursache offen), die zweite
+  streamt stabil (AAC, ~50 Pakete/s, keine Aussetzer). Verbinden: Einstellungen → Bluetooth → Sony antippen.
+  Kein Absolute Volume (AvrcpTargetService läuft nicht) → Android dämpft digital (Index 7 = −42 dB, kaum hörbar);
+  STREAM_MUSIC für bt_a2dp auf 15 (`media volume --stream 3 --set 15`), Lautstärke am Sony regeln. Vom Nutzer
+  am Sony gehört bestätigt (2026-12-16 abends).
+  Rückbau: Overlay löschen, Prop `true`, Neustart. Steuerung des Radios bleibt unmöglich (nur IR).
+  Quelle + Build: `android/btsource-overlay/`, Anleitung: `docs/bimbi-bluetooth.md`.
+- 2026-12-16: Werks-Ziffernmaske abgestellt: `pm disable cvte.mid.factory/cvte.mid.factory.FactoryTestExternOperationReceiver`
+  (der Empfänger kann nur die Maske öffnen; SSID-Auslöser UND Ecken-Geste laufen beide über ihn). Bimbis WLAN heißt
+  wirklich `/*nam_looc_etvc*/` und bleibt. Getestet: der Original-Broadcast öffnet nichts mehr; Neustart 19:56 geprüft
+  (Netz-ADB nach ~25 s zurück, OpenCook vorn, keine Maske, Sony verbindet selbst, bt_a2dp bleibt 15). Rückbau: `pm enable …`.
+- 2026-12-16: AVRCP: Bimbi hat nur das neue `AvrcpTargetService`, CVTE schaltet es per `persist.bluetooth.enablenewavrcp=false`
+  ab. Test mit `true`: läuft, aber das Sony kann kein Absolute Volume, und beim Verbinden setzt der Dienst bt_a2dp
+  wieder auf 7 (−42 dB, stumm) → zurück auf `false`. Die Sony-Steuerkanäle (Tandem/SPP/iAP) hängen NICHT an Bimbis
+  Rolle (SDP-Einträge sind unabhängig vom Fragenden) → Radiosteuerung bleibt nur per IR. Nach BT-Neustart verbindet
+  sich das Sony von selbst wieder.
 
