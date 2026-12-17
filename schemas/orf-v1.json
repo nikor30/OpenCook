@@ -447,6 +447,14 @@
       "title": "Tags",
       "type": "array"
     },
+    "categories": {
+      "default": [],
+      "items": {
+        "type": "string"
+      },
+      "title": "Categories",
+      "type": "array"
+    },
     "images": {
       "default": [],
       "items": {

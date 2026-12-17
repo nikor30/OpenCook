@@ -48,7 +48,7 @@ class Guide(
         private val OPTIONAL = Regex("nach Belieben|optional|wer mag", RegexOption.IGNORE_CASE)
         private val SPATULA = Regex(",?\\s*(und\\s+)?mit dem Spatel nach unten schieben\\.?", RegexOption.IGNORE_CASE)
         private val DECANT = Regex("\\s+und\\s+umfüllen(?=\\.|$)", RegexOption.IGNORE_CASE)
-        private val HANDS = Regex("zugeb|geben|einsetz|aufsetz|einhäng|abnehm|herausnehm|messbecher|spatel|einwieg|verteil|umfüll|einfüll", RegexOption.IGNORE_CASE)
+        private val HANDS = Regex("zugeb|geben|einsetz|aufsetz|einhäng|abnehm|herausnehm|messbecher|spatel|einwieg|verteil|umfüll|einfüll|einleg|legen", RegexOption.IGNORE_CASE)
         private val GRAMS_BEFORE = Regex("(\\d+)\\s*(g|ml)\\s+(?:\\p{L}+\\s+)?$")
         private val PAREN = Regex("\\(([^)]*)\\)")
         private val STOP = setOf(
@@ -67,6 +67,32 @@ class Guide(
         )
         private val EXTRAS = listOf("Pfanne", "Sieb", "Schüssel", "Form", "Backofen", "Blech")
         private val OFF = Regex("herausnehm|abnehm|entfern", RegexOption.IGNORE_CASE)
+
+        // Spoons and cups to grams, so everything can be weighed (the spoon stays beside it).
+        private val VOLUME_ML = mapOf(
+            "tl" to 5.0, "teelöffel" to 5.0, "tsp" to 5.0, "el" to 15.0, "esslöffel" to 15.0, "tbsp" to 15.0,
+            "tasse" to 240.0, "tassen" to 240.0, "cup" to 240.0, "cups" to 240.0, "becher" to 200.0,
+        )
+        private val MASS_G = mapOf("oz" to 28.35, "lb" to 453.6, "pfund" to 500.0)
+        // g per ml; the longer word first, "Puderzucker" before "Zucker". Unknown things stay unweighed.
+        private val DENSITY = listOf(
+            "puderzucker" to 0.5, "zucker" to 0.85, "mehl" to 0.55, "stärke" to 0.6, "salz" to 1.2, "öl" to 0.92,
+            "butter" to 0.95, "wasser" to 1.0, "milch" to 1.03, "sahne" to 1.0, "joghurt" to 1.05, "honig" to 1.4,
+            "sirup" to 1.35, "essig" to 1.0, "brühe" to 1.0, "senf" to 1.1, "kakao" to 0.45, "haferflocken" to 0.4,
+            "reis" to 0.85, "backpulver" to 0.9, "natron" to 1.0, "hefe" to 0.6, "paprikapulver" to 0.45,
+            "zimt" to 0.5, "curry" to 0.45, "pfeffer" to 0.5, "flour" to 0.55, "sugar" to 0.85, "salt" to 1.2,
+            "oil" to 0.92, "water" to 1.0, "milk" to 1.03,
+        )
+
+        /** Grams for an amount in spoons, cups, ounces or pounds; null when it cannot be weighed. */
+        fun toGrams(name: String, amount: Double, unit: String): Double? {
+            val u = unit.lowercase(GERMAN).removeSuffix(".")
+            MASS_G[u]?.let { return amount * it }
+            val ml = VOLUME_ML[u] ?: return null
+            val lower = name.lowercase(GERMAN)
+            val density = DENSITY.firstOrNull { lower.contains(it.first) }?.second ?: return null
+            return amount * ml * density
+        }
 
         private val GRAMS_IN_TEXT = Regex("(\\d+)(\\s*(?:g|ml)\\b)")
         private val STEAMER = Regex("dampfgaraufsatz|einlegeboden|(?<!/)varoma(?!/)", RegexOption.IGNORE_CASE)
@@ -211,9 +237,11 @@ class Guide(
                 unit.equals("g", true) || unit.equals("ml", true) -> amount
                 unit.equals("kg", true) || unit.equals("l", true) -> amount * 1000
                 else -> Regex("^(\\d+)\\s*g$").find(paren)?.groupValues?.get(1)?.toDouble()?.times(factor) // "Würfel Hefe (42 g)"
-            }?.let { Math.round(it).toInt() }
+                    ?: toGrams(name, amount, unit)
+            }?.let { maxOf(1, Math.round(it).toInt()) }
             val shown = listOfNotNull(amount?.let(::number), unit.takeIf { it.isNotEmpty() && it != "pcs" }).joinToString(" ")
-            return Item(name, grams, if (grams != null) "$grams g" else shown, note)
+            val spoon = shown.takeIf { grams != null && unit.isNotEmpty() && !unit.equals("g", true) && !unit.equals("kg", true) && !unit.equals("ml", true) && !unit.equals("l", true) && note.isEmpty() }
+            return Item(name, grams, if (grams != null) "$grams g" else shown, spoon ?: note)
         }
 
         private fun words(text: String) = text.lowercase(GERMAN).split(Regex("[^\\p{L}]+")).filter { it.length >= 2 }

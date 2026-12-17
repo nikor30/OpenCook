@@ -88,6 +88,7 @@ class Recipe(OrfModel):
     title: str = Field(min_length=1, max_length=200)
     servings: int | None = Field(default=None, ge=1, le=100)
     tags: list[str] = []
+    categories: list[str] = []  # the household's own sorting, e.g. "Suppen"
     images: list[str] = []
     source: Source = Source()
     ingredients: list[Ingredient] = []

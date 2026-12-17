@@ -24,7 +24,12 @@ import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
+import androidx.compose.foundation.horizontalScroll
+import androidx.compose.foundation.text.BasicTextField
 import androidx.compose.runtime.getValue
+import androidx.compose.ui.graphics.SolidColor
+import androidx.compose.ui.text.TextStyle
+import androidx.compose.ui.unit.sp
 import androidx.compose.runtime.mutableIntStateOf
 import androidx.compose.runtime.mutableStateListOf
 import androidx.compose.runtime.mutableStateOf
@@ -355,7 +360,32 @@ fun ColumnScope.RecipesSheet(panel: Panel, grab: Modifier) {
 @Composable
 private fun ColumnScope.RecipeList(panel: Panel) {
     val fav = panel.favorites.orEmpty()
-    val cards = panel.recipes?.sortedByDescending { it.id in fav } // the person's favourites first
+    var query by remember { mutableStateOf("") }
+    var shelf by remember { mutableStateOf<String?>(null) } // a category, "★" for favourites, null for all
+    val all = panel.recipes
+    val cards = all?.filter { c ->
+        (shelf == null || (shelf == "★" && c.id in fav) || shelf in c.categories) &&
+            (query.isBlank() || query.trim().split(" ").all { w -> c.title.contains(w, true) || (c.categories + c.tags).any { it.contains(w, true) } })
+    }?.sortedByDescending { it.id in fav } // the person's favourites first
+    if (all != null && all.size > 4) {
+        BasicTextField(
+            query, { query = it },
+            Modifier.fillMaxWidth().padding(bottom = 10.dp).glass(C.low, RoundedCornerShape(24.dp)).padding(18.dp),
+            textStyle = TextStyle(color = C.text, fontSize = 20.sp, fontFamily = Figtree),
+            singleLine = true,
+            cursorBrush = SolidColor(C.accent),
+            decorationBox = { inner -> Box { if (query.isEmpty()) Label("Suchen: Titel, Kategorie, Schlagwort", 20, color = C.faint); inner() } },
+        )
+        val shelves = listOfNotNull(null, "★".takeIf { fav.isNotEmpty() }) + all.flatMap { it.categories }.distinct().sorted()
+        Row(Modifier.fillMaxWidth().padding(bottom = 12.dp).horizontalScroll(rememberScrollState()), Arrangement.spacedBy(10.dp)) {
+            shelves.forEach { name ->
+                val on = shelf == name
+                Target("shelf-${name ?: "all"}", { shelf = name }, Modifier.height(52.dp), color = if (on) C.high else C.raised, shape = CircleShape) {
+                    Label(when (name) { null -> "Alle"; "★" -> "★ Favoriten"; else -> name }, 18, Modifier.padding(horizontal = 20.dp), weight = if (on) FontWeight.SemiBold else FontWeight.Normal)
+                }
+            }
+        }
+    }
     if (panel.profiles.isNotEmpty()) {
         Row(Modifier.fillMaxWidth().padding(bottom = 12.dp), Arrangement.spacedBy(10.dp)) {
             panel.profiles.forEach { p ->
@@ -384,6 +414,7 @@ private fun ColumnScope.RecipeList(panel: Panel) {
     val problem = panel.recipeProblem
     when {
         cards == null -> Note("Die Rezepte werden geholt …")
+        cards.isEmpty() && !all.isNullOrEmpty() -> Note("Nichts gefunden.")
         cards.isEmpty() -> Note(problem ?: "Noch keine Rezepte. Neue Rezepte legst du im Browser am OpenCook-Server an.")
         else -> {
             val scroll = rememberScrollState()
@@ -457,6 +488,9 @@ private fun ColumnScope.RecipePage(panel: Panel, recipe: RecipeDetail) {
                     Label(if (on) "★ Favorit von $who" else "☆ Favorit für $who", 18, Modifier.padding(horizontal = 20.dp))
                 }
             }
+        }
+        panel.warnings(recipe.ingredients).forEach { w ->
+            Label("Achtung – $w", 20, Modifier.padding(top = 12.dp).fillMaxWidth().glass(C.low, RoundedCornerShape(20.dp)).padding(16.dp), C.danger, FontWeight.SemiBold, lines = 2)
         }
         if (recipe.ingredients.isNotEmpty()) {
             Label("Zutaten", 24, Modifier.padding(top = 20.dp, start = 4.dp, bottom = 8.dp), weight = FontWeight.Medium)

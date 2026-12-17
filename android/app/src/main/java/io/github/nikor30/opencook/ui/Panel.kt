@@ -19,6 +19,7 @@ import androidx.compose.ui.graphics.ImageBitmap
 import androidx.compose.ui.graphics.asImageBitmap
 import io.github.nikor30.opencook.App
 import io.github.nikor30.opencook.Guide
+import io.github.nikor30.opencook.Planned
 import io.github.nikor30.opencook.Profile
 import io.github.nikor30.opencook.Stage
 import io.github.nikor30.opencook.HomeData
@@ -83,6 +84,8 @@ private const val DOOR_SHOWN_MS = 90_000
 const val RADIO_ALONE_MS = 45 * 60_000L // the radio goes off when nobody has been in the kitchen this long
 const val REST_AFTER_MS = 120_000 // as the kitchen tablet: two minutes without anyoneL
 const val POT_MAX_G = 2200 // Xiaomi: 2.2 l bowl; shortcut: the max mark in the bowl is not checked on Bimbi yet
+const val KID_MAX_SPEED = 8 // a child alone: up to level 4
+private const val PREP_MIN = 15 // getting things ready before the first run
 const val HOT_WARN_C = 75 // the user's choice: below this a pot is not worth a warning
 private const val AUTO_MS = 5000L // a run that follows on its own starts after this
 private const val PRESENT_MS = 120_000L // a touch counts as someone in the kitchen for this long
@@ -328,6 +331,11 @@ class Panel(private val app: App) {
             val turn = editReverse
             if (sent.isEmpty() && turn == null) return
             val change = Change(sent[Param.TIME], sent[Param.TEMP], sent[Param.SPEED], turn)
+            if (childNow && ((change.tempC ?: 0) > HOT_TEMP_C || (change.speedLevel ?: 0) > KID_MAX_SPEED)) {
+                edits.clear() // a child may not turn it up; the parents start it again
+                askParent("Heißer oder schneller nur mit den Eltern") {}
+                return
+            }
             act("adjust", done = {
                 sent.forEach { (p, v) -> if (edits[p] == v) edits.remove(p) } // keep what was turned meanwhile
                 if (editReverse == turn) editReverse = null
@@ -335,7 +343,7 @@ class Panel(private val app: App) {
         }
     }
 
-    fun start() = act("start") { app.cooker.start(draftJob()) }
+    fun start() = parentFor(draftJob()) { act("start") { app.cooker.start(draftJob()) } }
     fun pause() = act("pause") { app.cooker.pause() }
     fun resume() = act("resume") { app.cooker.resume() }
     fun stop() = act("stop", always = true) { app.control.stop() } // stopping never waits behind a busy flag
@@ -343,7 +351,7 @@ class Panel(private val app: App) {
     fun reject() = app.control.reject()
     fun dismiss() = app.control.dismiss()
 
-    fun confirm() {
+    fun confirm() = parentFor(pending?.job) {
         cookOpen = true
         act("confirm") { app.control.confirm() }
     }
@@ -372,6 +380,7 @@ class Panel(private val app: App) {
         timerEnd = null
         app.prefs.edit().remove("timer_end").apply()
         alarm = timerName.ifEmpty { "Timer" }
+        tell("${alarm} ist abgelaufen")
         rings = 0
         bell.run()
     }
@@ -442,6 +451,7 @@ class Panel(private val app: App) {
         val wanted = EGGS[egg]
         open(null)
         cookOpen = true
+        if (childNow) return askParent("Eier kochen mit 120 °C nur mit den Eltern") { childUnlocked = true; startEggs(); childUnlocked = false }
         act("start eggs") { app.cooker.start(Job("manual", wanted.seconds, EGG_TEMP_C, EGG_SPEED, name = "Eier ${wanted.name.lowercase()}")) }
     }
 
@@ -514,6 +524,7 @@ class Panel(private val app: App) {
     val favorites: Set<String>? get() = profiles.firstOrNull { it.user == profile }?.favorites
 
     fun pickProfile(user: String) {
+        if (childNow && user !in kids) return askParent("Profil wechseln") { kidFree(); pickProfile(user) }
         profile = user
         app.prefs.edit().putString("profile", user).apply()
     }
@@ -589,6 +600,165 @@ class Panel(private val app: App) {
         }
     }
 
+    // ---------- AI-Cooking: programmes that write their recipe, then cook it guided ----------
+
+    var smartWeigh by mutableStateOf<Program?>(null) // weighs first: the scale shows what lies on it
+        private set
+
+    fun smartChoose(p: Program?) {
+        smartWeigh = p?.takeIf { it.weigh != null }
+        if (p == null) return
+        if (p.weigh != null) act("tare for ${p.name}", always = true) { app.cooker.tare() } else startProgram(p, 0)
+    }
+
+    fun smartGo() {
+        val p = smartWeigh ?: return
+        startProgram(p, weight)
+    }
+
+    private fun startProgram(p: Program, grams: Int) {
+        smartWeigh = null
+        guide = Guide.parse(p.build(grams))
+        aborting = false
+        enter(-1)
+        open(null)
+    }
+
+    // ---------- child lock: what a child may not start alone needs the parents' PIN ----------
+
+    var kidLock by mutableStateOf(app.prefs.getBoolean("kid_lock", false))
+        private set
+    var kids by mutableStateOf(app.prefs.getStringSet("kids", emptySet())!!.toSet())
+        private set
+    var pinAsk by mutableStateOf<String?>(null) // why the PIN is asked; null: it is not
+        private set
+    var pinTyped by mutableStateOf("")
+        private set
+    var pinWrong by mutableStateOf(false)
+        private set
+    private var afterPin: () -> Unit = {}
+    private var childUnlocked = false // the parents said yes to this one start
+    val pinSet get() = app.prefs.getString("kid_pin", "")!!.length == 4
+    val childNow get() = kidLock && profile in kids && !childUnlocked
+
+    fun kidBlocks(job: Job?) = job != null && childNow && job.mode != "keep_warm" &&
+        ((job.tempC ?: 0) > HOT_TEMP_C || (job.speedLevel ?: 0) > KID_MAX_SPEED)
+
+    private fun parentFor(job: Job?, action: () -> Unit) {
+        if (!kidBlocks(job)) return action()
+        askParent("Heißer als ${HOT_TEMP_C} °C oder schneller als Stufe ${level(KID_MAX_SPEED)} – nur mit den Eltern") { childUnlocked = true; action(); childUnlocked = false }
+    }
+
+    /** Asks for the PIN; without a PIN set the lock cannot hold anything back. */
+    fun askParent(why: String, then: () -> Unit) {
+        if (!pinSet) return then()
+        pinAsk = why
+        pinTyped = ""
+        pinWrong = false
+        afterPin = then
+    }
+
+    fun pinKey(k: String) {
+        when (k) {
+            "×" -> pinAsk = null
+            "⌫" -> pinTyped = pinTyped.dropLast(1)
+            else -> if (pinTyped.length < 4) pinTyped += k
+        }
+        pinWrong = false
+        if (pinTyped.length == 4) {
+            if (pinTyped == app.prefs.getString("kid_pin", "")) {
+                pinAsk = null
+                afterPin()
+            } else {
+                pinWrong = true
+                pinTyped = ""
+            }
+        }
+    }
+
+    private fun kidFree() {
+        childUnlocked = true
+        main.post { childUnlocked = false }
+    }
+
+    /** Changes to the lock itself need the PIN once one is set. */
+    fun setKidLock(on: Boolean, children: Set<String> = kids, pin: String? = null) = askParent("Kindersicherung ändern") {
+        kidLock = on && (pin?.length == 4 || pinSet)
+        kids = children
+        app.prefs.edit().putBoolean("kid_lock", kidLock).putStringSet("kids", children).apply { if (pin?.length == 4) putString("kid_pin", pin) }.apply()
+    }
+
+    // ---------- who cannot eat what, per person ----------
+
+    fun avoids(user: String) = app.prefs.getString("avoid_$user", "")!!.split(',').map { it.trim() }.filter { it.length >= 3 }
+
+    fun setAvoids(user: String, text: String) = app.prefs.edit().putString("avoid_$user", text).apply()
+
+    /** "Adrian: Nüsse" for each person whose no-go is among these ingredients. */
+    fun warnings(ingredients: List<String>): List<String> = profiles.mapNotNull { p ->
+        val hit = avoids(p.user).filter { word -> ingredients.any { it.contains(word, ignoreCase = true) } }
+        if (hit.isEmpty()) null else "${p.name}: ${hit.joinToString(", ")}"
+    }
+
+    // ---------- today's meal plan, and when to start so it is ready at dinner ----------
+
+    var today by mutableStateOf<List<Planned>>(emptyList())
+        private set
+    private var todayAt = 0L
+    private var remindedFor = ""
+    var dinner by mutableStateOf(app.prefs.getString("dinner", "18:30")!!)
+        private set
+
+    fun changeDinner(text: String) {
+        if (!Regex("([01]?\\d|2[0-3]):[0-5]\\d").matches(text)) return
+        dinner = text
+        app.prefs.edit().putString("dinner", text).apply()
+    }
+
+    /** Today's planned recipe that this cooker has, with its card. */
+    val planned: Pair<Planned, RecipeCard>? get() = today.firstNotNullOfOrNull { p -> recipes?.firstOrNull { it.id == p.recipeId }?.let { p to it } }
+
+    /** Minutes of the day to start at: dinner minus the time at the cooker and 15 minutes to get ready. */
+    fun startAt(card: RecipeCard): Int {
+        val (h, m) = dinner.split(":").map { it.toInt() }
+        return h * 60 + m - card.minutes - PREP_MIN
+    }
+
+    private fun todayTick() {
+        val (plan, card) = planned ?: return
+        val c = Calendar.getInstance()
+        val key = "${c.get(Calendar.DAY_OF_YEAR)}:${card.id}"
+        val minute = c.get(Calendar.HOUR_OF_DAY) * 60 + c.get(Calendar.MINUTE)
+        if (key == remindedFor || minute < startAt(card) || minute > startAt(card) + 60 || guide != null) return
+        remindedFor = key
+        app.attention(ToneGenerator.TONE_PROP_ACK)
+        app.control.show("Zeit zum Kochen", "${plan.title} – damit es um $dinner fertig ist.", 120)
+        tell("Zeit zum Kochen: ${plan.title}, damit es um $dinner fertig ist")
+    }
+
+    fun openPlanned() {
+        val (_, card) = planned ?: return openRecipes()
+        openRecipes()
+        showRecipe(card)
+    }
+
+    // ---------- the phone: only when nobody is in the kitchen ----------
+
+    var phone by mutableStateOf(app.prefs.getBoolean("phone", true))
+        private set
+
+    fun changePhone(on: Boolean) {
+        phone = on
+        app.prefs.edit().putBoolean("phone", on).apply()
+    }
+
+    /** A message to the cook's phone, when the sensors say the kitchen is empty (unknown counts as there). */
+    private fun tell(message: String) {
+        if (!phone || home?.present != false || !app.hub.configured) return
+        val who = profile
+        net.execute { runCatching { app.hub.notify(who, message) } }
+    }
+
     // ---------- guided cooking: the recipe screen by screen, the cooker runs each step ----------
 
     var guide by mutableStateOf<Guide?>(null)
@@ -625,6 +795,7 @@ class Panel(private val app: App) {
     private var plateAt: Int? = null // on the plate at the end of the last run
     private var ended = IntArray(3) // in the pot, added, lost at the end of the last run: a run started twice counts once
     private var runFrom = 0 // on the plate when this run started
+    private var waterWarned = false
     var sentCooked by mutableStateOf<String?>(null) // what became of telling Mealie
         private set
 
@@ -723,6 +894,7 @@ class Panel(private val app: App) {
                 stagePhase = "waiting"
                 remindAt = System.currentTimeMillis() + 60_000
                 app.attention()
+                tell("Bimbi wartet auf dich: ${s.title}")
             }
         }
     }
@@ -791,6 +963,7 @@ class Panel(private val app: App) {
     private fun runStage() {
         val job = stage?.job ?: return
         if (busy) return
+        if (kidBlocks(job)) return askParent("${job.name}: ${job.tempC ?: 0} °C, Stufe ${level(job.speedLevel ?: 0)} – nur mit den Eltern") { childUnlocked = true; runStage(); childUnlocked = false }
         stagePhase = "running"
         weights.clear()
         val plate = app.cooker.plateG
@@ -810,12 +983,15 @@ class Panel(private val app: App) {
             lostG = ended[2] + maxOf(0, -delta) // taken out by hand counts as lost
         }
         runFrom = plate
+        waterWarned = false
         act("guide: ${job.name}", done = { if (error.isNotEmpty() && stagePhase == "running") stagePhase = "ready" }) { app.cooker.start(job) }
     }
 
     /** Tells Mealie that the chosen person cooked this, once at the end. */
     private fun reportCooked() {
         val g = guide ?: return
+        tell("${g.title} ist fertig")
+        if (g.id.startsWith("ai-")) return // written here, Mealie does not know it
         val who = profile.ifEmpty { return }
         if (sentCooked != null) return
         sentCooked = "…"
@@ -859,6 +1035,14 @@ class Panel(private val app: App) {
                 if (weights.size > 3) weights.removeFirst()
                 // Stirring slowly leaves the weight alone; a jump while it is hot means a hand at the lid.
                 if (state.tempC >= HOT_WARN_C && state.motorRpm < 500 && weights.size == 3 && abs(weights.last() - weights.first()) > LID_JUMP_G) lidUntil = t + 8000
+                // Boiling away: more than 60 % of what was in the pot is gone during this run.
+                val gone = runFrom - (weights.average().toInt() + app.cooker.zeroG)
+                if (!waterWarned && state.tempC >= 90 && inPotG >= 300 && weights.size == 3 && gone > inPotG * 0.6) {
+                    waterWarned = true
+                    app.attention(ToneGenerator.TONE_CDMA_ALERT_CALL_GUARD, 600, loud = true)
+                    app.control.show("Wasser fast verkocht", "Noch etwa ${number(inPotG - gone)} g im Topf.", 60)
+                    tell("Wasser fast verkocht – noch etwa ${inPotG - gone} g im Topf")
+                }
             }
         }
         lidOpen = t < lidUntil
@@ -1034,7 +1218,10 @@ class Panel(private val app: App) {
             focus = "no" // a stray knob press must never start anything
         }
         if (notice != null && notice?.id != shown?.id) app.attention(ToneGenerator.TONE_PROP_ACK)
-        if (state.phase == Phase.DONE && before.phase != Phase.DONE) app.attention(ToneGenerator.TONE_PROP_PROMPT)
+        if (state.phase == Phase.DONE && before.phase != Phase.DONE) {
+            app.attention(ToneGenerator.TONE_PROP_PROMPT)
+            if (guide == null) tell("Fertig: ${before.job?.name ?: "Bimbi"}")
+        }
         guideSync(before)
     }
 
@@ -1087,6 +1274,7 @@ class Panel(private val app: App) {
             now = System.currentTimeMillis()
             sync()
             guideTick()
+            todayTick()
             rest()
             if (ticks % 60 == 0) daylight()
             if (ticks++ % 2 == 0) refresh() // a ring at the door should not wait long
@@ -1116,6 +1304,15 @@ class Panel(private val app: App) {
         refreshing = true
         net.execute {
             val tiles = runCatching { app.hub.home() }
+            if (System.currentTimeMillis() - todayAt > 10 * 60_000) {
+                todayAt = System.currentTimeMillis()
+                val plan = runCatching { app.hub.today() }.getOrNull()
+                val cards = recipes ?: runCatching { app.hub.recipes() }.getOrNull()
+                main.post {
+                    plan?.let { today = it }
+                    if (recipes == null) recipes = cards
+                }
+            }
             val current = runCatching { app.hub.step() }
             main.post {
                 refreshing = false

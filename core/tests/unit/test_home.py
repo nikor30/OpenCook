@@ -307,3 +307,17 @@ def test_a_light_sensor_reports_lux(tmp_path: Path) -> None:
         del STATES["sensor.garten_lux"]
     assert lux == 412.5
     assert bad == 422
+
+
+def test_a_message_goes_to_the_cooks_phone(tmp_path: Path) -> None:
+    ha = FakeHA()
+    phones = {"niki": "notify.mobile_app_nikisiphone", "niko": "notify.mobile_app_iphone"}
+    with make(tmp_path, ha, ha_entities=["light.kueche"], ha_notify=phones) as c:
+        sent = c.post("/api/home/notify", json={"user": "niki", "message": "Fertig!"}).status_code
+        fallback = c.post("/api/home/notify", json={"user": "gast", "message": "x"}).status_code
+    assert (sent, fallback) == (204, 204)
+    assert ha.calls[0][1] == "/api/services/notify/mobile_app_nikisiphone"
+    assert ha.calls[0][2] == {"title": "Bimbi", "message": "Fertig!"}
+    assert ha.calls[1][1] == "/api/services/notify/mobile_app_nikisiphone"  # first phone set up
+    with make(tmp_path, FakeHA(), ha_entities=["light.kueche"]) as c:
+        assert c.post("/api/home/notify", json={"message": "x"}).status_code == 409

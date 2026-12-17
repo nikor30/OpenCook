@@ -279,6 +279,20 @@ private fun Scale(panel: Panel, item: Item) {
     }
 }
 
+private val WAIT = Regex("(\\d+)\\s*(Min|Std)\\.?(?!/)")
+
+/** "45 Min. backen" in a hand step: one tap starts the kitchen timer for it. */
+@Composable
+private fun TimerChip(panel: Panel, text: String) {
+    val m = WAIT.find(text) ?: return
+    val n = m.groupValues[1].toInt()
+    val seconds = if (m.groupValues[2] == "Std") n * 3600 else n * 60
+    val busy = panel.timerEnd != null
+    Target("guide-timer", { panel.timerPick(text.take(40), seconds); panel.timerStart() }, Modifier.height(60.dp), !busy, shape = CircleShape) {
+        Label(if (busy) "Timer läuft" else "Timer ${m.value.trimEnd('.')}. starten", 20, Modifier.padding(horizontal = 22.dp))
+    }
+}
+
 /** What is in the pot: a bar up to the most the bowl takes, what went in and what boiled away. */
 @Composable
 private fun Fill(panel: Panel) {
@@ -318,6 +332,7 @@ private fun ColumnScope.Overview(panel: Panel, g: Guide, picture: ImageBitmap?) 
         Label(listOfNotNull("ca. ${g.minutes} Min. am Gerät", "${runs(g)} Schritte").joinToString("  ·  "), 22, color = C.dim)
     }
     if (g.servings != null) People(panel, g)
+    panel.warnings(g.ingredients.map { it.name }).forEach { Warn("Achtung – verträgt nicht", it) }
     Label("Zubehör am Gerät", 26, weight = FontWeight.SemiBold)
     Row(Modifier.fillMaxWidth(), Arrangement.spacedBy(12.dp)) {
         Tool("blade", "Messer", "sitzt", C.ok)
@@ -339,6 +354,14 @@ private fun ColumnScope.Overview(panel: Panel, g: Guide, picture: ImageBitmap?) 
                 Label(item.name + if (item.note.isNotEmpty()) " · ${item.note}" else "", 22, Modifier.weight(1f), lines = 2)
                 Label(item.amount, 22, color = C.dim)
             }
+        }
+    }
+    val missing = g.ingredients.filterIndexed { i, _ -> i !in ready }
+    if (panel.home?.shopping == true && missing.isNotEmpty() && ready.isNotEmpty()) {
+        // What is not ticked as ready is not at home.
+        val said = panel.shopSaid
+        Action("guide-shop", said ?: "${missing.size} fehlen – auf die Einkaufsliste", C.raised, C.text, Modifier.fillMaxWidth().height(64.dp), said == null) {
+            panel.shop(missing.map { "${it.amount} ${it.name}".trim() })
         }
     }
     Row(Modifier.fillMaxWidth().height(96.dp), Arrangement.spacedBy(12.dp)) {
@@ -405,6 +428,7 @@ private fun ColumnScope.Prepare(panel: Panel, g: Guide, stage: Stage) {
                 if (panel.startedG != null || panel.potNow > 0) Fill(panel)
                 Label(stage.text, if (big) 36 else 24, Modifier.fillMaxWidth().glass(C.low, RoundedCornerShape(28.dp)).padding(24.dp), weight = if (big) FontWeight.SemiBold else FontWeight.Normal, lines = 6, align = if (big) TextAlign.Center else TextAlign.Start)
                 Items(panel, stage, Modifier.weight(1f, fill = false))
+                if (stage.job == null) TimerChip(panel, stage.text)
             }
         }
     }
@@ -506,7 +530,10 @@ private fun ColumnScope.Running(panel: Panel, g: Guide, stage: Stage) {
             Legend(if (knead) "Kneten" else "Stufe ${step(speed)}" + if (job.reverse) " ↺" else " ↻", C.speed, "${number(s.motorRpm)} U/min", if (knead) "stoßweise" else if (job.reverse) "Linkslauf" else null)
         }
     }
-    stage.meanwhile?.let { Note("pan", it, C.accent) }
+    stage.meanwhile?.let {
+        Note("pan", it, C.accent)
+        TimerChip(panel, it)
+    }
     Fill(panel)
     Spacer(Modifier.weight(1f))
     g.stages.getOrNull(panel.at + 1)?.let { next ->
@@ -543,7 +570,10 @@ private fun ColumnScope.Finish(panel: Panel, g: Guide, picture: ImageBitmap?) {
     if (g.finish.isNotEmpty()) {
         Label("Zum Schluss", 26, weight = FontWeight.SemiBold)
         Column(Modifier.fillMaxWidth().glass(C.low, RoundedCornerShape(28.dp)).padding(horizontal = 22.dp, vertical = 14.dp), verticalArrangement = Arrangement.spacedBy(10.dp)) {
-            g.finish.forEach { Label(it, 22, lines = 4) }
+            g.finish.forEach {
+                Label(it, 22, lines = 4)
+                TimerChip(panel, it)
+            }
         }
     }
     if (panel.state.tempC >= HOT_WARN_C) Warn("Topf ist ${panel.state.tempC} °C heiß", "Nur am Griff herausnehmen.")

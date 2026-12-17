@@ -494,6 +494,18 @@ class HomeAssistant:
         response.raise_for_status()
         self._cache = None
 
+    async def notify(
+        self, service: str, title: str, message: str, settings: DeviceSettings
+    ) -> None:
+        """A push message through a notify service, e.g. notify.mobile_app_iphone."""
+        domain, name = service.split(".", 1)
+        response = await self._client.post(
+            f"{settings.ha_url}/api/services/{domain}/{name}",
+            headers=self._headers(settings),
+            json={"title": title, "message": message},
+        )
+        response.raise_for_status()
+
     async def entities(self, settings: DeviceSettings) -> list[EntityOption]:
         """Everything that can be shown, for the picker in the settings."""
         response = await self._client.get(

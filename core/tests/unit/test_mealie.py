@@ -34,6 +34,7 @@ SOUP: dict[str, Any] = {
         {"text": "Abschmecken."},
     ],
     "tags": [{"name": "mittag"}],
+    "recipeCategory": [{"name": "Suppen"}],
 }
 
 
@@ -121,6 +122,14 @@ def household(calls: list[tuple[str, str, Any]]) -> httpx.MockTransport:
         calls.append((request.method, request.url.path, body or token))
         if request.url.path == "/api/recipes/timeline/events":
             assert token == "silvie-key"  # noqa: S105 – Mealie takes the author from the token
+        if request.url.path == "/api/households/mealplans/today":
+            return httpx.Response(
+                200,
+                json=[
+                    {"entryType": "dinner", "recipe": {"id": SOUP["id"], "name": "Suppe"}},
+                    {"entryType": "lunch", "title": "Reste", "recipe": None},
+                ],
+            )
         if request.url.path == "/api/admin/users":
             return httpx.Response(200, json={"items": USERS})
         if request.url.path == "/api/users/self":
@@ -183,3 +192,21 @@ def test_cooked_goes_to_the_timeline_in_the_users_name() -> None:
     assert event["userId"] == "u-silvie"
     assert event["recipeId"] == SOUP["id"]
     assert any(c[:2] == ("PATCH", "/api/recipes/suppe/last-made") for c in calls)
+
+
+def test_today_comes_from_the_meal_plan() -> None:
+    plan = kitchen([]).get("/api/today").json()
+    assert plan == [
+        {"recipe_id": SOUP["id"], "title": "Suppe", "meal": "dinner"},
+        {"recipe_id": None, "title": "Reste", "meal": "lunch"},
+    ]
+
+
+def test_categories_come_along_and_a_new_category_fetches_again() -> None:
+    store = RecipeStore.in_memory()
+    run(store, [SOUP])
+    assert [s.categories for s in store.list()] == [["Suppen"]]
+    moved = copy.deepcopy(SOUP) | {"recipeCategory": [{"name": "Hauptgerichte"}]}
+    _, seen = run(store, [moved])  # same dateUpdated: Mealie does not bump it for categories
+    assert "/api/recipes/suppe" in seen
+    assert [s.categories for s in store.list()] == [["Hauptgerichte"]]

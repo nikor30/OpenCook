@@ -71,9 +71,10 @@ class GuideTest {
         assertEquals(20, g.stages[2].items.single().grams)
         val sauce = g.stages[3].items
         assertEquals(listOf("stückige Tomaten", "Salz", "Zucker", "Pfeffer"), sauce.map { it.name })
-        assertEquals(listOf(800, 6, null, null), sauce.map { it.grams })
+        assertEquals(listOf(800, 6, 2, null), sauce.map { it.grams }) // ½ TL sugar is weighed too, a pinch is not
         assertEquals("1 TL", sauce[1].note) // grams to weigh, the spoon beside
-        assertEquals("½ TL", sauce[2].amount)
+        assertEquals("2 g", sauce[2].amount)
+        assertEquals("½ TL", sauce[2].note) // the spoon stays beside the grams
         assertTrue(g.stages[3].job!!.reverse)
         assertEquals(100, g.stages[3].job!!.tempC)
         assertTrue(g.stages[4].optional)
@@ -146,5 +147,15 @@ class GuideTest {
         assertEquals("Köcheln", Guide.title("Tomaten zugeben und 15 Min./100°C/Linkslauf/Stufe 1 ohne Messbecher köcheln lassen."))
         assertEquals("Kochen", Guide.title("Eier einhängen und 14 Min./Varoma/Stufe 1 hart kochen."))
         assertEquals("Am Gerät", Guide.title("Ohne Einstellung."))
+    }
+
+    @Test
+    fun spoonsCupsAndOuncesBecomeGrams() {
+        assertEquals(15.0, Guide.toGrams("Wasser", 1.0, "EL")!!, 0.01)
+        assertEquals(132.0, Guide.toGrams("Weizenmehl Type 405", 1.0, "cup")!!, 0.01)
+        assertEquals(7.5, Guide.toGrams("Puderzucker", 1.0, "EL")!!, 0.01) // not the density of sugar (12,75 g)
+        assertEquals(226.8, Guide.toGrams("Butter", 8.0, "oz")!!, 0.1)
+        assertNull(Guide.toGrams("Petersilie", 2.0, "EL")) // unknown: stays a spoon
+        assertNull(Guide.toGrams("Pfeffer", 1.0, "Prise"))
     }
 }

@@ -28,12 +28,18 @@ class Favorite(BaseModel):
     on: bool
 
 
+class Planned(BaseModel):
+    recipe_id: str | None  # None: a note in the plan, not a recipe
+    title: str
+    meal: str  # breakfast, lunch, dinner, side
+
+
 def make_router(
     recipes: RecipeStore,
     settings: Callable[[], DeviceSettings],
     transport: httpx.AsyncBaseTransport | None = None,
 ) -> APIRouter:
-    router = APIRouter(prefix="/api/profiles", tags=["profiles"])
+    router = APIRouter(prefix="/api", tags=["profiles"])
 
     def mealie_on() -> DeviceSettings:
         s = settings()
@@ -59,13 +65,13 @@ def make_router(
             raise HTTPException(404, "unbekannte Person")
         return found
 
-    @router.get("")
+    @router.get("/profiles")
     async def list_profiles() -> list[Profile]:
         s = mealie_on()
         async with httpx.AsyncClient(timeout=15, transport=transport) as client:
             return [Profile(**p) for p in await everyone(s, client)]
 
-    @router.put("/{user}/favorites/{recipe_id}", status_code=204)
+    @router.put("/profiles/{user}/favorites/{recipe_id}", status_code=204)
     async def favorite(user: str, recipe_id: UUID, body: Favorite) -> Response:
         s = mealie_on()
         found = recipe(recipe_id)
@@ -80,7 +86,7 @@ def make_router(
                 raise HTTPException(502, f"Mealie: {e}") from e
         return Response(status_code=204)
 
-    @router.post("/{user}/cooked/{recipe_id}", status_code=204)
+    @router.post("/profiles/{user}/cooked/{recipe_id}", status_code=204)
     async def cooked(user: str, recipe_id: UUID) -> Response:
         s = mealie_on()
         found = recipe(recipe_id)
@@ -95,5 +101,17 @@ def make_router(
             except httpx.HTTPError as e:
                 raise HTTPException(502, f"Mealie: {e}") from e
         return Response(status_code=204)
+
+    @router.get("/today")
+    async def today() -> list[Planned]:
+        """What the household's meal plan in Mealie says for today."""
+        s = mealie_on()
+        async with httpx.AsyncClient(timeout=15, transport=transport) as client:
+            try:
+                return [
+                    Planned(**e) for e in await mealie.today(s.mealie_url, s.mealie_token, client)
+                ]
+            except (httpx.HTTPError, KeyError, ValueError) as e:
+                raise HTTPException(502, f"Mealie nicht erreichbar: {e}") from e
 
     return router

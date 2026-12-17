@@ -76,6 +76,7 @@ fun PanelScreen(panel: Panel) {
     val confirm = remember { Animatable(1f) }
     val alarm = remember { Animatable(1f) }
     val door = remember { Animatable(1f) }
+    val pinShown = remember { Animatable(1f) }
     CompositionLocalProvider(LocalPanel provides panel) {
         // The room warms with the pot.
         val heat by animateFloatAsState(panel.heat, tween(1200), label = "heat")
@@ -107,6 +108,7 @@ fun PanelScreen(panel: Panel) {
                     "music" -> MusicSheet(panel, it)
                     "radio" -> RadioSheet(panel, it)
                     "recipes" -> RecipesSheet(panel, it)
+                    "smart" -> SmartSheet(panel, it)
                     else -> TimerSheet(panel, it)
                 }
             }
@@ -114,10 +116,11 @@ fun PanelScreen(panel: Panel) {
             panel.guide?.let { GuideScreen(panel, it) }
             // What asks for an answer covers everything else: the door, a timer that rings, a request from elsewhere.
             val asked = panel.pending != null
-            val modal = asked || panel.alarm != null || panel.doorOpen
+            val pin = panel.pinAsk != null
+            val modal = asked || pin || panel.alarm != null || panel.doorOpen
             Box(
                 Modifier.fillMaxSize()
-                    .graphicsLayer { alpha = 0.6f * (1f - minOf(confirm.value, alarm.value, door.value)).coerceIn(0f, 1f) }
+                    .graphicsLayer { alpha = 0.6f * (1f - minOf(confirm.value, alarm.value, door.value, pinShown.value)).coerceIn(0f, 1f) }
                     .background(Color.Black)
                     .then(if (modal) Modifier.clickable(quiet, null) {} else Modifier),
             )
@@ -125,6 +128,7 @@ fun PanelScreen(panel: Panel) {
             Sheet("door", panel.doorOpen, door, low, solid = true) { DoorSheet(panel) }
             Sheet("alarm", panel.alarm != null, alarm, low, solid = true) { AlarmSheet(panel) }
             Sheet("confirm", asked, confirm, low, solid = true) { Confirm(panel) }
+            Sheet("pin", pin, pinShown, low, solid = true) { PinPad(panel) }
             Alerts(panel, Modifier.align(Alignment.TopCenter))
             Toast(panel, Modifier.align(Alignment.TopCenter))
             Rest(panel)
@@ -146,6 +150,7 @@ private fun Home(panel: Panel, modifier: Modifier) {
         if ("timer" !in off) add { TimerTile(panel, it) }
         if ("radio" !in off) add { RadioTile(panel, it) }
         if (panel.serverSet && "recipes" !in off) add { RecipesTile(panel, it) }
+        if ("smart" !in off) add { SmartTile(panel, it) }
         if ("door" !in off) home?.door?.let { door -> add { DoorTile(panel, door.name, it) } }
         tiles.forEach { tile -> add { TileCard(panel, tile, it) } }
     }
@@ -315,8 +320,24 @@ private fun RadioTile(panel: Panel, modifier: Modifier) {
 
 @Composable
 private fun RecipesTile(panel: Panel, modifier: Modifier) {
+    val planned = panel.planned
+    if (planned != null) {
+        // Today's meal plan: what, and when to start so it is ready at dinner.
+        val at = panel.startAt(planned.second).coerceAtLeast(0)
+        TileFrame("tile:recipes", modifier, panel::openPlanned) {
+            TileText("calendar", C.accent, "Heute", "${planned.first.title} · ab ${at / 60}:${"%02d".format(at % 60)}", reading = false)
+        }
+        return
+    }
     TileFrame("tile:recipes", modifier, panel::openRecipes) {
         TileText("recipes", C.dim, "Rezepte", panel.step?.takeIf { !it.finished }?.recipe ?: "Aussuchen und kochen", reading = false)
+    }
+}
+
+@Composable
+private fun SmartTile(panel: Panel, modifier: Modifier) {
+    TileFrame("tile:smart", modifier, { panel.open("smart") }) {
+        TileText("spark", C.accent, "AI-Cooking", "Nudeln, Teig, Joghurt …", reading = false)
     }
 }
 

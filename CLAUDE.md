@@ -319,3 +319,17 @@ PYTHONPATH=core python tools/android_vectors.py   # Testvektoren für den Kotlin
   Helligkeit: Prefs `light` (fest) + `light_auto` (Lux aus HA, Core-Einstellung `ha_lux`/`OC_HA_LUX`, Kurve wie die Tablets
   60/75/90/100 % ab 30/150/400/1000 lx, runter erst bei 30 % weniger, `lightFor()`). Tages-Themen mit mehr Kontrast
   (dunklerer Text, weißeres Glas, dunkler Rand, dim/faint 0,82/0,62).
+- 2026-12-17 abends: **Küchenhelfer Stufe 1–3.** Core: Kategorien aus Mealie (`Recipe.categories`, ORF-Schema neu; Sync holt
+  ein Rezept auch neu, wenn sich nur die Kategorie ändert, weil Mealie `dateUpdated` dafür nicht hochzählt), `GET /api/today`
+  (Mealie-Wochenplan, am 17.12. noch leer), `POST /api/home/notify {user,message}` → `OC_HA_NOTIFY=user=notify.…` (nur ENV,
+  unbekannte Person → erstes Handy). App: Kachel „Heute“ (Plan-Rezept, „ab“ = Abendessen − Gerätezeit − 15 min, Erinnerung
+  mit Ton/Toast/Handy), Handy-Nachrichten nur wenn `present == false` (fertig, wartet, Timer, Wasser fast verkocht = > 60 %
+  des Topfinhalts weg bei ≥ 90 °C), „Fehlendes auf die Einkaufsliste“ in der Übersicht, Timer-Knopf bei „45 Min.“ in
+  Handgriffen/Währenddessen/Schluss. `Guide.toGrams`: EL/TL/Tasse/cup/oz/lb → g über Dichtetabelle (unbekannte Zutaten bleiben
+  Löffel). **AI-Cooking** (`ui/Smart.kt`, Kachel + Sheet): Programme schreiben ein ORF-JSON (`id` „ai-…“, nicht an Mealie
+  gemeldet) und laufen durchs geführte Kochen; Quinoa/Milchreis/Polenta/Teige wiegen erst und rechnen dann. Zeiten sind
+  Startwerte, NICHT am Topf geprüft; Joghurt nur 4 h (Treiber-Grenze `MAX_DURATION_S` bleibt). Kindersicherung
+  (Einstellungen → Familie): Kinder-Profile allein bis 80 °C und Stufe 4, mehr/Profilwechsel/Änderungen nur mit 4-stelliger
+  PIN (Prefs `kid_lock/kids/kid_pin`), gilt für Start, Eier, geführte Schritte, Bestätigen von HA-Anfragen und Hochdrehen.
+  Unverträglichkeiten pro Person (Prefs `avoid_<user>`) → Warnung auf Rezeptseite und Übersicht. Suche + Kategorie-Chips
+  im Rezept-Sheet.

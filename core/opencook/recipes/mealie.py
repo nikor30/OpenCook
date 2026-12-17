@@ -46,8 +46,17 @@ def to_text(recipe: dict[str, Any]) -> str:
 
 def convert(recipe: dict[str, Any], origin: str) -> Recipe:
     result = thermomix_text.convert(to_text(recipe), origin)
-    tags = [str(t["name"]) for t in recipe.get("tags") or [] if t.get("name")]
-    return result.recipe.model_copy(update={"id": UUID(recipe["id"]), "tags": tags})
+    return result.recipe.model_copy(
+        update={
+            "id": UUID(recipe["id"]),
+            "tags": _names(recipe, "tags"),
+            "categories": _names(recipe, "recipeCategory"),
+        }
+    )
+
+
+def _names(recipe: dict[str, Any], key: str) -> list[str]:
+    return [str(t["name"]) for t in recipe.get(key) or [] if t.get("name")]
 
 
 def _when(stamp: str | None) -> datetime | None:
@@ -79,7 +88,8 @@ async def sync(store: RecipeStore, base: str, token: str, client: httpx.AsyncCli
         recipe_id = UUID(item["id"])
         seen.add(recipe_id)
         changed = _when(item.get("dateUpdated") or item.get("updatedAt"))
-        if recipe_id in known and changed is not None and known[recipe_id].updated_at >= changed:
+        same = recipe_id in known and known[recipe_id].categories == _names(item, "recipeCategory")
+        if same and changed is not None and known[recipe_id].updated_at >= changed:
             continue
         try:
             detail = await client.get(f"{base}/api/recipes/{item['slug']}", headers=headers)
@@ -158,6 +168,22 @@ async def set_favorite(
         client.post(url, headers=headers) if on else client.delete(url, headers=headers)
     )
     response.raise_for_status()
+
+
+async def today(base: str, token: str, client: httpx.AsyncClient) -> list[dict[str, Any]]:
+    """Today's meal plan: what is planned, with the recipe id when it is a recipe."""
+    response = await client.get(
+        f"{base}/api/households/mealplans/today", headers={"Authorization": f"Bearer {token}"}
+    )
+    response.raise_for_status()
+    return [
+        {
+            "recipe_id": (e.get("recipe") or {}).get("id") or e.get("recipeId"),
+            "title": (e.get("recipe") or {}).get("name") or e.get("title") or "",
+            "meal": e.get("entryType") or "",
+        }
+        for e in response.json()
+    ]
 
 
 async def cooked(

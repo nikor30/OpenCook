@@ -47,6 +47,7 @@ class RecipeSummary(BaseModel):
     title: str
     servings: int | None
     tags: list[str]
+    categories: list[str] = []
     steps: int
     machine_steps: int
     duration_s: int
@@ -61,6 +62,7 @@ def summarize(recipe: Recipe, updated_at: datetime) -> RecipeSummary:
         title=recipe.title,
         servings=recipe.servings,
         tags=recipe.tags,
+        categories=recipe.categories,
         steps=len(recipe.steps),
         machine_steps=len(machine),
         duration_s=sum(s.machine.duration_s for s in machine),

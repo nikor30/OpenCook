@@ -3,6 +3,7 @@ package io.github.nikor30.opencook.ui
 /** Line icons on a 24 × 24 grid, as SVG path data. Same drawings as the web panel (panel.js). */
 val ICONS = mapOf(
     "cook" to "M4 10h16v5a5 5 0 0 1-5 5H9a5 5 0 0 1-5-5zM2 10h2M20 10h2M9 6.5c0-1.2 1.2-1.3 1.2-2.5M13.8 6.5c0-1.2 1.2-1.3 1.2-2.5",
+    "spark" to "M12 3l1.8 5.2L19 10l-5.2 1.8L12 17l-1.8-5.2L5 10l5.2-1.8zM18 15l.8 2.2L21 18l-2.2.8L18 21l-.8-2.2L15 18l2.2-.8z",
     "recipes" to "M5 5a2 2 0 0 1 2-2h11v15H7a2 2 0 0 0-2 2zM5 20a2 2 0 0 0 2 1h11v-3M9 7h5M9 10.5h5",
     "stats" to "M4 20h16M6 12h1.2a1 1 0 0 1 1 1v3a1 1 0 0 1 -1 1h-1.2a1 1 0 0 1 -1 -1v-3a1 1 0 0 1 1 -1zM11.4 8h1.2a1 1 0 0 1 1 1v7a1 1 0 0 1 -1 1h-1.2a1 1 0 0 1 -1 -1v-7a1 1 0 0 1 1 -1zM16.8 4h1.2a1 1 0 0 1 1 1v11a1 1 0 0 1 -1 1h-1.2a1 1 0 0 1 -1 -1v-11a1 1 0 0 1 1 -1z",
     "settings" to "M4 6h9M17 6h3M4 12h3M11 12h9M4 18h11M19 18h1M13 6a2 2 0 1 0 4 0a2 2 0 1 0 -4 0zM7 12a2 2 0 1 0 4 0a2 2 0 1 0 -4 0zM15 18a2 2 0 1 0 4 0a2 2 0 1 0 -4 0z",

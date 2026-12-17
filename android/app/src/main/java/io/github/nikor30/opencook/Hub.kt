@@ -43,7 +43,19 @@ class HomeData(
 /** Someone in the household (a Mealie user). [favorites]: recipe ids, null when the core may not read them. */
 class Profile(val user: String, val name: String, val favorites: Set<String>?)
 
-class RecipeCard(val id: String, val title: String, val steps: Int, val minutes: Int, val servings: Int?, val image: Boolean)
+class RecipeCard(
+    val id: String,
+    val title: String,
+    val steps: Int,
+    val minutes: Int,
+    val servings: Int?,
+    val image: Boolean,
+    val categories: List<String> = emptyList(),
+    val tags: List<String> = emptyList(),
+)
+
+/** Today in the household's meal plan; [recipeId] is null for a note like "Reste". */
+class Planned(val recipeId: String?, val title: String, val meal: String)
 
 /** A recipe to read through before cooking; [problems]: why this cooker cannot cook it. */
 class RecipeDetail(val card: RecipeCard, val ingredients: List<String>, val steps: List<String>, val problems: List<String>)
@@ -171,7 +183,24 @@ class Hub(private val base: () -> String) {
         minutes = (seconds + 59) / 60,
         servings = if (r.isNull("servings")) null else r.optInt("servings"),
         image = image,
+        categories = strings(r.optJSONArray("categories")),
+        tags = strings(r.optJSONArray("tags")),
     )
+
+    private fun strings(a: JSONArray?) = (0 until (a?.length() ?: 0)).map { a!!.getString(it) }
+
+    fun today(): List<Planned> {
+        val list = JSONArray(call("/api/today"))
+        return (0 until list.length()).map { i ->
+            val p = list.getJSONObject(i)
+            Planned(p.text("recipe_id"), p.optString("title"), p.optString("meal"))
+        }
+    }
+
+    /** A message to [user]'s phone through Home Assistant. */
+    fun notify(user: String, message: String) {
+        call("/api/home/notify", "POST", JSONObject().put("user", user).put("message", message))
+    }
 
     fun recipe(from: RecipeCard): RecipeDetail {
         val out = JSONObject(call("/api/recipes/${from.id}"))

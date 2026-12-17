@@ -17,6 +17,12 @@ class Press(BaseModel):
     entity_id: str
 
 
+class Notify(BaseModel):
+    user: str = Field(default="", max_length=60)  # empty: the first phone set up
+    title: str = Field(default="Bimbi", max_length=60)
+    message: str = Field(min_length=1, max_length=300)
+
+
 class Shopping(BaseModel):
     items: list[str] = Field(min_length=1, max_length=50)
 
@@ -77,6 +83,19 @@ def make_router(
             raise HTTPException(422, "Jeder Eintrag hat 1 bis 200 Zeichen.")
         try:
             await ha.add_items(current, items)
+        except httpx.HTTPError as err:
+            raise HTTPException(502, "Home Assistant hat nicht geantwortet.") from err
+        return Response(status_code=204)
+
+    @router.post("/notify", status_code=204)
+    async def notify(body: Notify) -> Response:
+        """Tells the cook on their phone; the screen sends this when nobody is in the kitchen."""
+        current = settings()
+        service = current.ha_notify.get(body.user) or next(iter(current.ha_notify.values()), None)
+        if not service or not service.startswith("notify."):
+            raise HTTPException(409, "Für Nachrichten ist kein Handy eingerichtet.")
+        try:
+            await ha.notify(service, body.title, body.message, current)
         except httpx.HTTPError as err:
             raise HTTPException(502, "Home Assistant hat nicht geantwortet.") from err
         return Response(status_code=204)

@@ -28,6 +28,7 @@ import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
+import io.github.nikor30.opencook.driver.HOT_TEMP_C
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.rotate
 import androidx.compose.ui.graphics.SolidColor
@@ -47,19 +48,20 @@ import kotlinx.coroutines.delay
 import kotlinx.coroutines.withContext
 
 /** The cooker's own tiles, in the order the home screen shows them. */
-private val OWN = listOf("scale" to "Waage", "timer" to "Timer", "radio" to "Radio", "recipes" to "Rezepte", "door" to "Türkamera")
+private val OWN = listOf("scale" to "Waage", "timer" to "Timer", "radio" to "Radio", "recipes" to "Rezepte", "smart" to "AI-Cooking", "door" to "Türkamera")
 private val DAYS = listOf("Mo", "Di", "Mi", "Do", "Fr", "Sa", "So")
 
 @Composable
 fun ColumnScope.SettingsSheet(panel: Panel, grab: Modifier) {
     var page by remember { mutableIntStateOf(0) }
     Header("Einstellungen", "close-settings", grab) { panel.settingsOpen = false }
-    Segments(listOf("Kacheln", "Radio", "Wecker", "Anzeige", "Gerät"), page, listOf("page-tiles", "page-radio", "page-wake", "page-show", "page-device")) { page = it }
+    Segments(listOf("Kacheln", "Radio", "Wecker", "Anzeige", "Familie", "Gerät"), page, listOf("page-tiles", "page-radio", "page-wake", "page-show", "page-family", "page-device")) { page = it }
     when (page) {
         0 -> TilesPage(panel)
         1 -> StationsPage(panel)
         2 -> WakePage(panel)
         3 -> ShowPage(panel)
+        4 -> FamilyPage(panel)
         else -> DevicePage(panel)
     }
 }
@@ -256,6 +258,44 @@ private fun ColumnScope.ShowPage(panel: Panel) = Page {
         )
         Action("cal-start", if (parts == null) "Waage einmessen" else "Neu einmessen", C.raised, C.text, Modifier.fillMaxWidth().height(76.dp), onClick = panel::calibrate)
     }
+}
+
+/** When dinner is, the phone, the child lock and what someone cannot eat. */
+@Composable
+private fun ColumnScope.FamilyPage(panel: Panel) = Page {
+    var dinner by remember { mutableStateOf(panel.dinner) }
+    Field("Abendessen um", dinner, "18:30", "Die Kachel „Heute“ sagt, wann du anfangen musst", KeyboardType.Text) {
+        dinner = it
+        panel.changeDinner(it.trim())
+    }
+    Group("Handy")
+    Toggle("phone", "Aufs Handy, wenn niemand in der Küche ist", "Fertig, wartet, Timer, Wasser fast verkocht, Zeit zum Kochen", panel.phone) { panel.changePhone(!panel.phone) }
+
+    Group("Kindersicherung")
+    var pin by remember { mutableStateOf("") }
+    Toggle(
+        "kid-lock", "Kindersicherung",
+        if (panel.pinSet || pin.length == 4) "Kinder allein: bis ${HOT_TEMP_C} °C und Stufe ${level(KID_MAX_SPEED)}, mehr nur mit PIN" else "Erst unten eine PIN mit 4 Ziffern eingeben",
+        panel.kidLock,
+    ) { panel.setKidLock(!panel.kidLock, pin = pin.takeIf { it.length == 4 }) }
+    panel.profiles.forEach { p ->
+        val child = p.user in panel.kids
+        Toggle("kid-${p.user}", "${p.name} ist ein Kind", null, child) { panel.setKidLock(panel.kidLock, if (child) panel.kids - p.user else panel.kids + p.user) }
+    }
+    Field(if (panel.pinSet) "Neue PIN" else "PIN der Eltern", pin, "4 Ziffern", "Wird gefragt, wenn ein Kind mehr will; Ändern fragt die alte PIN", KeyboardType.NumberPassword) {
+        pin = it.filter(Char::isDigit).take(4)
+    }
+    if (panel.pinSet && pin.length == 4) Action("pin-save", "PIN ändern", C.raised, C.text, Modifier.fillMaxWidth().height(64.dp)) { panel.setKidLock(panel.kidLock, pin = pin); pin = "" }
+
+    Group("Verträgt nicht")
+    panel.profiles.forEach { p ->
+        var text by remember(p.user) { mutableStateOf(panel.avoids(p.user).joinToString(", ")) }
+        Field(p.name, text, "Nüsse, Sellerie", "Rezepte mit diesen Zutaten zeigen eine Warnung", KeyboardType.Text) {
+            text = it
+            panel.setAvoids(p.user, it)
+        }
+    }
+    if (panel.profiles.isEmpty()) Label("Die Familie kommt aus Mealie, sobald der OpenCook-Server erreichbar ist.", 18, color = C.dim, lines = 2)
 }
 
 @Composable
