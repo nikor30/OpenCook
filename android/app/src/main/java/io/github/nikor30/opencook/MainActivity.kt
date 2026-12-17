@@ -28,9 +28,10 @@ class MainActivity : ComponentActivity() {
         adopt(intent)
         setContent {
             val asleep = app.panel.asleep
-            LaunchedEffect(asleep) {
+            val light = app.panel.brightness
+            LaunchedEffect(asleep, light) {
                 if (asleep) delay(REST_FADE_MS.toLong()) // the picture fades first, then the light goes
-                window.attributes = window.attributes.apply { screenBrightness = if (asleep) 0f else WindowManager.LayoutParams.BRIGHTNESS_OVERRIDE_NONE }
+                window.attributes = window.attributes.apply { screenBrightness = if (asleep) 0f else light ?: WindowManager.LayoutParams.BRIGHTNESS_OVERRIDE_NONE }
             }
             PanelScreen(app.panel)
         }

@@ -37,4 +37,13 @@ class ThemeTest {
         assertEquals(NIGHT.text, half.text) // text switches sides, it does not blend
         assertEquals(LOW_SUN.text, NIGHT.mix(LOW_SUN, 0.6f).text)
     }
+
+    @Test
+    fun lightFollowsTheRoomWithoutFlickering() {
+        assertEquals(0f, lightFor(10f, 0f))
+        assertEquals(0.75f, lightFor(200f, 0f))
+        assertEquals(0.75f, lightFor(120f, 0.75f)) // a little less light: stays
+        assertEquals(0.6f, lightFor(90f, 0.75f)) // 30 % less than the step: goes down
+        assertEquals(1f, lightFor(5000f, 0.6f))
+    }
 }

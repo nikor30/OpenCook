@@ -13,6 +13,7 @@ import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.ColumnScope
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
+import androidx.compose.foundation.layout.fillMaxHeight
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
@@ -231,12 +232,26 @@ private fun DrawScope.ring(radius: Float, width: Float, color: Color, fraction: 
     if (fraction > 0f) drawArc(color, -90f, (if (reverse) -360f else 360f) * fraction.coerceIn(0.01f, 1f), false, at, box, style = Stroke(width, cap = StrokeCap.Round))
 }
 
+/** -1 too little, 0 fits, 1 too much: within 5 %, at least 2 g either way (the scale reads whole grams). */
+fun fits(weight: Int, target: Int): Int {
+    val band = maxOf(2, Math.round(target * 0.05f))
+    return when {
+        weight < target - band -> -1
+        weight > target + band -> 1
+        else -> 0
+    }
+}
+
 @Composable
 private fun Scale(panel: Panel, item: Item) {
     val target = item.grams ?: return
     val weight = panel.weight
-    val reached = weight >= target * 0.95f
-    val color = if (reached) C.ok else C.accent
+    val fit = fits(weight, target)
+    val color = when (fit) {
+        0 -> C.ok
+        1 -> C.danger
+        else -> C.accent
+    }
     Row(Modifier.fillMaxWidth().glass(C.low, RoundedCornerShape(32.dp)).padding(24.dp), Arrangement.spacedBy(28.dp), Alignment.CenterVertically) {
         Box(Modifier.size(220.dp), Alignment.Center) {
             Canvas(Modifier.fillMaxSize()) { ring(size.width / 2 - 14.dp.toPx(), 22.dp.toPx(), color, weight / target.toFloat()) }
@@ -249,15 +264,40 @@ private fun Scale(panel: Panel, item: Item) {
             Label("Jetzt zugeben", 20, color = C.dim)
             Label(item.name, 34, weight = FontWeight.SemiBold, lines = 2)
             Label(
-                when {
-                    weight > target * 1.1f -> "etwas viel – passt trotzdem"
-                    reached -> "passt"
+                when (fit) {
+                    1 -> "${number(weight - target)} g zu viel – etwas herausnehmen"
+                    0 -> "passt"
                     else -> "noch ${number(target - weight)} g"
                 },
-                22, color = color, weight = FontWeight.SemiBold,
+                22, color = color, weight = FontWeight.SemiBold, lines = 2,
             )
             if (item.note.isNotEmpty()) Label(item.note, 20, color = C.dim)
+            Target("guide-tare", panel::guideTare, Modifier.padding(top = 6.dp).height(56.dp), shape = CircleShape) {
+                Label("Auf 0 stellen", 20, Modifier.padding(horizontal = 22.dp))
+            }
         }
+    }
+}
+
+/** What is in the pot: a bar up to the most the bowl takes, what went in and what boiled away. */
+@Composable
+private fun Fill(panel: Panel) {
+    val now = panel.potNow
+    val color = if (now > POT_MAX_G) C.danger else if (now > POT_MAX_G * 0.9f) C.accent else C.ok
+    Column(Modifier.fillMaxWidth().glass(C.low, RoundedCornerShape(24.dp)).padding(horizontal = 22.dp, vertical = 14.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
+        Row(verticalAlignment = Alignment.CenterVertically) {
+            Label("Im Topf ≈ ${number(now)} g", 22, Modifier.weight(1f), weight = FontWeight.SemiBold)
+            Label("max. ${number(POT_MAX_G)} g", 20, color = C.dim)
+        }
+        Box(Modifier.fillMaxWidth().height(12.dp).clip(CircleShape).background(C.text.copy(alpha = 0.12f))) {
+            Box(Modifier.fillMaxWidth((now / POT_MAX_G.toFloat()).coerceIn(0f, 1f)).fillMaxHeight().background(color))
+        }
+        val parts = listOfNotNull(
+            panel.startedG?.let { "Start ${number(it)} g" },
+            "zugegeben ${number(panel.addedG)} g".takeIf { panel.startedG != null },
+            "verdampft ${number(panel.lostG)} g".takeIf { panel.lostG > 0 },
+        )
+        if (parts.isNotEmpty()) Label(parts.joinToString("  ·  "), 18, color = C.dim)
     }
 }
 
@@ -275,8 +315,9 @@ private fun ColumnScope.Overview(panel: Panel, g: Guide, picture: ImageBitmap?) 
     if (picture != null) Image(picture, null, Modifier.fillMaxWidth().height(250.dp).clip(RoundedCornerShape(28.dp)), contentScale = ContentScale.Crop)
     Column {
         Label(g.title, 40, weight = FontWeight.SemiBold, lines = 2)
-        Label(listOfNotNull(g.servings?.let { "$it Portionen" }, "ca. ${g.minutes} Min. am Gerät", "${runs(g)} Schritte").joinToString("  ·  "), 22, color = C.dim)
+        Label(listOfNotNull("ca. ${g.minutes} Min. am Gerät", "${runs(g)} Schritte").joinToString("  ·  "), 22, color = C.dim)
     }
+    if (g.servings != null) People(panel, g)
     Label("Zubehör am Gerät", 26, weight = FontWeight.SemiBold)
     Row(Modifier.fillMaxWidth(), Arrangement.spacedBy(12.dp)) {
         Tool("blade", "Messer", "sitzt", C.ok)
@@ -304,6 +345,24 @@ private fun ColumnScope.Overview(panel: Panel, g: Guide, picture: ImageBitmap?) 
         Action("guide-back", "Zurück", C.raised, C.text, Modifier.weight(1f).fillMaxSize()) { panel.closeGuide(); panel.open("recipes") }
         Action("guide-go", "Los geht's – Schritt 1", C.ok, C.ink, Modifier.weight(1.8f).fillMaxSize(), onClick = panel::guideBegin)
     }
+}
+
+/** 1–4 people; more than the bowl takes cannot be chosen. */
+@Composable
+private fun People(panel: Panel, g: Guide) {
+    val pots = remember(g.view) { (1..4).map { Guide.parse(g.view, it).potG } }
+    Row(Modifier.fillMaxWidth(), Arrangement.spacedBy(12.dp), Alignment.CenterVertically) {
+        Label("Für", 24, color = C.dim)
+        (1..4).forEach { n ->
+            val fits = pots[n - 1] <= POT_MAX_G
+            val on = g.people == n
+            Target("guide-people-$n", { panel.setPeople(n) }, Modifier.weight(1f).height(72.dp), fits, if (on) C.high else C.raised, RoundedCornerShape(22.dp)) {
+                Label(if (n == 1) "1 Person" else "$n Personen", 22, weight = if (on) FontWeight.SemiBold else FontWeight.Normal)
+            }
+        }
+    }
+    if (pots.any { it > POT_MAX_G }) Label("Mehr passt nicht in den Topf (max. ${number(POT_MAX_G)} g).", 18, color = C.dim)
+    else if (g.people != g.servings) Label("Mengen umgerechnet, Garzeiten bleiben wie im Rezept.", 18, color = C.dim)
 }
 
 private val TOOL_ICONS = mapOf("Garkorb" to "basket", "Dampfgaraufsatz" to "steamer", "Schneebesen" to "whisk", "Klingenschutz" to "cover", "Messbecher" to "cup", "Spatel" to "spatula")
@@ -337,7 +396,13 @@ private fun ColumnScope.Prepare(panel: Panel, g: Guide, stage: Stage) {
             "auto", "waiting" -> AutoNext(panel, stage)
             else -> {
                 val weighed = stage.items.getOrNull(panel.weighing)
+                if (panel.potNow > POT_MAX_G) {
+                    Warn("Topf zu voll", "Etwa ${number(panel.potNow)} g – mehr als ${number(POT_MAX_G)} g passen nicht.")
+                } else if (weighed?.grams != null && panel.potNow - maxOf(0, panel.weight) + weighed.grams > POT_MAX_G) {
+                    Warn("Passt nicht mehr ganz", "Mit ${weighed.name} wären es über ${number(POT_MAX_G)} g im Topf.")
+                }
                 if (weighed != null) Scale(panel, weighed)
+                if (panel.startedG != null || panel.potNow > 0) Fill(panel)
                 Label(stage.text, if (big) 36 else 24, Modifier.fillMaxWidth().glass(C.low, RoundedCornerShape(28.dp)).padding(24.dp), weight = if (big) FontWeight.SemiBold else FontWeight.Normal, lines = 6, align = if (big) TextAlign.Center else TextAlign.Start)
                 Items(panel, stage, Modifier.weight(1f, fill = false))
             }
@@ -349,6 +414,7 @@ private fun ColumnScope.Prepare(panel: Panel, g: Guide, stage: Stage) {
     val go = when {
         panel.stagePhase == "auto" -> null
         panel.stagePhase == "waiting" -> "Weiter – ${stage.title}"
+        panel.weighing >= 0 && fits(panel.weight, stage.items[panel.weighing].grams ?: 0) > 0 -> "Zu viel – trotzdem weiter"
         panel.weighing >= 0 -> if (next != null) "OK – weiter mit ${stage.items[next].name}" else "OK – drin"
         stage.job == null -> "Erledigt"
         fast -> "Messbecher drin – Start"
@@ -362,10 +428,11 @@ private fun ColumnScope.Prepare(panel: Panel, g: Guide, stage: Stage) {
             else -> Action("guide-back", "Zurück", C.raised, C.text, Modifier.weight(1f).fillMaxSize(), onClick = panel::guideBack)
         }
         if (go != null) {
-            val reached = panel.weighing >= 0 && panel.weight >= (stage.items[panel.weighing].grams ?: 0) * 0.95f
+            val fit = if (panel.weighing >= 0) fits(panel.weight, stage.items[panel.weighing].grams ?: 0) else 0
             val color = when {
                 fast -> C.hot
-                panel.weighing >= 0 && !reached -> C.accent
+                fit > 0 -> C.danger
+                fit < 0 -> C.accent
                 stage.job == null || panel.weighing >= 0 -> C.ok
                 else -> C.accent
             }
@@ -440,6 +507,7 @@ private fun ColumnScope.Running(panel: Panel, g: Guide, stage: Stage) {
         }
     }
     stage.meanwhile?.let { Note("pan", it, C.accent) }
+    Fill(panel)
     Spacer(Modifier.weight(1f))
     g.stages.getOrNull(panel.at + 1)?.let { next ->
         Note("next", "Als Nächstes: " + if (next.job != null) next.title else next.text, C.dim)
@@ -479,6 +547,8 @@ private fun ColumnScope.Finish(panel: Panel, g: Guide, picture: ImageBitmap?) {
         }
     }
     if (panel.state.tempC >= HOT_WARN_C) Warn("Topf ist ${panel.state.tempC} °C heiß", "Nur am Griff herausnehmen.")
+    if (panel.startedG != null) Fill(panel)
+    panel.sentCooked?.let { Note("check", it, C.dim) }
     Spacer(Modifier.weight(1f))
     Action("guide-warm", "Warmhalten bei 70 °C", C.raised, C.text, Modifier.fillMaxWidth().height(96.dp), onClick = panel::keepWarm)
     Action("guide-go", "Fertig", C.ok, C.ink, Modifier.fillMaxWidth().height(96.dp), onClick = panel::closeGuide)

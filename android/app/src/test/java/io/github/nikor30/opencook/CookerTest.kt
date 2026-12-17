@@ -73,6 +73,7 @@ class CookerTest {
         assertEquals(253, cooker.state.weightG)
         cooker.tare()
         await("tare") { cooker.state.weightG == 0 }
+        assertEquals(253, cooker.plateG) // the fixed zero keeps what stood on the plate
 
         val job = Job(durationS = 300, tempC = 70, speedLevel = 10, name = "Test")
         cooker.start(job)

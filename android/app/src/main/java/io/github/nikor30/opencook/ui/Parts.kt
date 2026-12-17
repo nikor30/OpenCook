@@ -93,8 +93,8 @@ object C {
     var theme by mutableStateOf(DUSK)
     val dark get() = theme.text.luminance() > 0.5f // light text: the room is dark
     val text get() = theme.text
-    val dim get() = theme.text.copy(alpha = 0.72f)
-    val faint get() = theme.text.copy(alpha = 0.5f)
+    val dim get() = theme.text.copy(alpha = 0.82f)
+    val faint get() = theme.text.copy(alpha = 0.62f)
     val ink = Color(0xFF2B1A12) // on bright glass and on the coloured buttons
     val raised get() = theme.raised
     val low get() = theme.low

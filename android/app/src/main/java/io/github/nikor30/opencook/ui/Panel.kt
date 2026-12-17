@@ -19,6 +19,7 @@ import androidx.compose.ui.graphics.ImageBitmap
 import androidx.compose.ui.graphics.asImageBitmap
 import io.github.nikor30.opencook.App
 import io.github.nikor30.opencook.Guide
+import io.github.nikor30.opencook.Profile
 import io.github.nikor30.opencook.Stage
 import io.github.nikor30.opencook.HomeData
 import io.github.nikor30.opencook.RecipeStep
@@ -81,6 +82,7 @@ private const val EGG_SPEED = 2 // level 1: the water moves, the basket stays ca
 private const val DOOR_SHOWN_MS = 90_000
 const val RADIO_ALONE_MS = 45 * 60_000L // the radio goes off when nobody has been in the kitchen this long
 const val REST_AFTER_MS = 120_000 // as the kitchen tablet: two minutes without anyoneL
+const val POT_MAX_G = 2200 // Xiaomi: 2.2 l bowl; shortcut: the max mark in the bowl is not checked on Bimbi yet
 const val HOT_WARN_C = 75 // the user's choice: below this a pot is not worth a warning
 private const val AUTO_MS = 5000L // a run that follows on its own starts after this
 private const val PRESENT_MS = 120_000L // a touch counts as someone in the kitchen for this long
@@ -503,11 +505,40 @@ class Panel(private val app: App) {
     var recipeTurn by mutableStateOf(0) // the knob leafs through an open recipe
         private set
 
+    // ---------- who cooks: a Mealie user, with their favourites ----------
+
+    var profiles by mutableStateOf<List<Profile>>(emptyList())
+        private set
+    var profile by mutableStateOf(app.prefs.getString("profile", "")!!)
+        private set
+    val favorites: Set<String>? get() = profiles.firstOrNull { it.user == profile }?.favorites
+
+    fun pickProfile(user: String) {
+        profile = user
+        app.prefs.edit().putString("profile", user).apply()
+    }
+
+    /** Marks or unmarks a favourite of the chosen person; Mealie has the last word. */
+    fun toggleFavorite(id: String) {
+        val p = profiles.firstOrNull { it.user == profile } ?: return
+        val fav = p.favorites ?: return
+        val on = id !in fav
+        fun set(to: Set<String>) {
+            profiles = profiles.map { if (it.user == p.user) Profile(it.user, it.name, to) else it }
+        }
+        set(if (on) fav + id else fav - id)
+        net.execute {
+            val done = runCatching { app.hub.favorite(p.user, id, on) }
+            done.exceptionOrNull()?.let { e -> main.post { set(fav); recipeProblem = e.message } }
+        }
+    }
+
     fun openRecipes() {
         recipe = null
         recipeProblem = null
         open("recipes")
         net.execute {
+            runCatching { app.hub.profiles() }.onSuccess { main.post { profiles = it } }
             val found = runCatching { app.hub.recipes() }
             main.post {
                 recipes = found.getOrNull() ?: emptyList()
@@ -581,6 +612,95 @@ class Panel(private val app: App) {
     private var remindAt = 0L
     private var lastTouch = 0L
 
+    // What went into the pot and what boiled away, from the fixed zero of the scale (Cooker.plateG).
+    // Before and after a run the lid is on, so the difference between two runs is what was added.
+    var inPotG by mutableIntStateOf(0) // at the end of the last run, or the start of this one
+        private set
+    var addedG by mutableIntStateOf(0)
+        private set
+    var lostG by mutableIntStateOf(0)
+        private set
+    var startedG by mutableStateOf<Int?>(null) // in the pot when the first run started
+        private set
+    private var plateAt: Int? = null // on the plate at the end of the last run
+    private var ended = IntArray(3) // in the pot, added, lost at the end of the last run: a run started twice counts once
+    private var runFrom = 0 // on the plate when this run started
+    var sentCooked by mutableStateOf<String?>(null) // what became of telling Mealie
+        private set
+
+    /** Weighed this stage so far: confirmed items plus the one on the scale now. */
+    private fun stageIn(): Int {
+        val items = stage?.items ?: return 0
+        return itemsIn.sumOf { items[it].grams ?: 0 } + if (weighing >= 0) maxOf(0, weight) else 0
+    }
+
+    /** About what is in the pot now: where the last run ended plus what was weighed in since. */
+    val potNow get() = inPotG + stageIn()
+
+    /** Recalculates the guide for [people] (1–4); only before the first step. */
+    fun setPeople(people: Int) {
+        val g = guide ?: return
+        if (at >= 0 || g.servings == null) return
+        guide = Guide.parse(g.view, people)
+    }
+
+    // ---------- calibrating the scale: empty plate, then pot, lid and measuring cup one by one ----------
+
+    var calStep by mutableIntStateOf(-1) // -1: not calibrating; 0 empty plate, 1 pot, 2 lid, 3 cup, 4 done
+        private set
+    private var calParts = IntArray(3)
+
+    fun calibrate() {
+        calStep = 0
+        app.cooker.fast = true
+    }
+
+    fun calibrateNext() {
+        val plate = app.cooker.plateG
+        when (calStep) {
+            0 -> act("calibrate: empty plate", always = true, done = { if (error.isEmpty()) calStep = 1 }) { app.cooker.tare(empty = true) }
+            1, 2, 3 -> {
+                calParts[calStep - 1] = plate - calParts.take(calStep - 1).sum()
+                calStep += 1
+                if (calStep == 4) {
+                    app.prefs.edit().putInt("pot_g", calParts[0]).putInt("lid_g", calParts[1]).putInt("cup_g", calParts[2]).apply()
+                    app.cooker.fast = false
+                }
+            }
+            else -> calStep = -1
+        }
+    }
+
+    fun calibrateCancel() {
+        calStep = -1
+        app.cooker.fast = false
+    }
+
+    // ---------- screen light: a set level, raised with the light in the kitchen (lux from Home Assistant) ----------
+
+    var lightFloor by mutableStateOf(if (app.prefs.contains("light")) app.prefs.getFloat("light", 0.45f) else null) // null: the system's
+        private set
+    var lightAuto by mutableStateOf(app.prefs.getBoolean("light_auto", false))
+        private set
+    private var luxLevel by mutableStateOf(0f)
+
+    /** What the window asks for, 0–1; null leaves it to the system. */
+    val brightness: Float? get() {
+        val floor = lightFloor ?: if (lightAuto) 0.45f else return null
+        return if (lightAuto) maxOf(floor, luxLevel) else floor
+    }
+
+    fun setLight(level: Float?, auto: Boolean) {
+        lightFloor = level?.coerceIn(0.05f, 1f)
+        lightAuto = auto
+        app.prefs.edit().apply { if (lightFloor == null) remove("light") else putFloat("light", lightFloor!!) }.putBoolean("light_auto", auto).apply()
+    }
+
+    /** The calibrated weights of pot, lid and measuring cup, when the scale was calibrated. */
+    val scaleParts: Triple<Int, Int, Int>? get() = app.prefs.takeIf { it.contains("pot_g") }?.let {
+        Triple(it.getInt("pot_g", 0), it.getInt("lid_g", 0), it.getInt("cup_g", 0))
+    }
+
     val stage: Stage? get() = guide?.stages?.getOrNull(at)
 
     // The user's rule: a run follows on its own only when someone is surely in the kitchen.
@@ -593,6 +713,7 @@ class Panel(private val app: App) {
         lidOpen = false
         stagePhase = "ready"
         app.cooker.fast = guide != null // the scale is watched
+        if (i >= (guide?.stages?.size ?: Int.MAX_VALUE)) reportCooked()
         val s = stage ?: return
         nextWeighed()
         if (s.auto) {
@@ -618,7 +739,19 @@ class Panel(private val app: App) {
         if (weighing >= 0) act("tare for ${items[weighing].name}", always = true) { app.cooker.tare() }
     }
 
-    fun guideBegin() = enter(0)
+    fun guideBegin() {
+        inPotG = 0
+        addedG = 0
+        lostG = 0
+        startedG = null
+        plateAt = null
+        ended = IntArray(3)
+        sentCooked = null
+        enter(0)
+    }
+
+    /** Zero the scale in the middle of weighing: the item counts from here. */
+    fun guideTare() = act("tare", always = true) { app.cooker.tare() }
 
     /** Tick off what is not weighed; a tap on the weighed one says it is in. */
     fun toggleItem(i: Int) {
@@ -660,7 +793,36 @@ class Panel(private val app: App) {
         if (busy) return
         stagePhase = "running"
         weights.clear()
+        val plate = app.cooker.plateG
+        val parts = scaleParts
+        val before = plateAt
+        if (before == null) {
+            // The first run: with a calibrated scale the pot itself tells; otherwise what was weighed.
+            val cup = if (stage?.text?.contains("ohne Messbecher", true) == true) 0 else parts?.third ?: 0
+            val measured = parts?.let { plate - it.first - it.second - cup }?.takeIf { it > -50 } // shortcut: a restarted MCU loses the fixed zero; then the weighed sum stands in
+            inPotG = maxOf(0, measured ?: (inPotG + stageIn()))
+            startedG = inPotG
+            addedG = inPotG
+        } else {
+            val delta = plate - before
+            inPotG = maxOf(0, ended[0] + delta)
+            addedG = ended[1] + maxOf(0, delta)
+            lostG = ended[2] + maxOf(0, -delta) // taken out by hand counts as lost
+        }
+        runFrom = plate
         act("guide: ${job.name}", done = { if (error.isNotEmpty() && stagePhase == "running") stagePhase = "ready" }) { app.cooker.start(job) }
+    }
+
+    /** Tells Mealie that the chosen person cooked this, once at the end. */
+    private fun reportCooked() {
+        val g = guide ?: return
+        val who = profile.ifEmpty { return }
+        if (sentCooked != null) return
+        sentCooked = "…"
+        net.execute {
+            val done = runCatching { app.hub.cooked(who, g.id) }
+            main.post { sentCooked = if (done.isSuccess) "In Mealie als gekocht eingetragen" else null }
+        }
     }
 
     fun abortGuide() {
@@ -705,7 +867,15 @@ class Panel(private val app: App) {
     private fun guideSync(before: CookerState) {
         if (guide == null || stagePhase != "running") return
         when {
-            state.phase == Phase.DONE && before.phase != Phase.DONE -> enter(at + 1)
+            state.phase == Phase.DONE && before.phase != Phase.DONE -> {
+                val plate = app.cooker.plateG
+                val gone = maxOf(0, runFrom - plate) // steam; the lid stays on during the run
+                lostG += gone
+                inPotG = maxOf(0, inPotG - gone)
+                plateAt = plate
+                ended = intArrayOf(inPotG, addedG, lostG)
+                enter(at + 1)
+            }
             before.active && !state.active && state.phase != Phase.DONE -> stagePhase = "stopped"
         }
     }
@@ -951,6 +1121,7 @@ class Panel(private val app: App) {
                 refreshing = false
                 tiles.onSuccess {
                     home = it
+                    it.lux?.let { lux -> luxLevel = lightFor(lux, luxLevel) }
                     flipped.clear()
                     val door = it.door
                     if (door != null && door.ringing && door.rung != lastRung) {

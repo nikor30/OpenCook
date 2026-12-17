@@ -35,6 +35,8 @@ class App : Application() {
         super.onCreate()
         prefs = getSharedPreferences("opencook", Context.MODE_PRIVATE)
         cooker = Cooker({ Link.open(link) })
+        cooker.zeroG = prefs.getInt("zero", 0)
+        cooker.onZero = { prefs.edit().putInt("zero", it).apply() }
         control = Control(cooker)
         hub = Hub { core }
         radio = Radio(this)

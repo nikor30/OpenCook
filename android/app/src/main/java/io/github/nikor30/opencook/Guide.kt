@@ -30,9 +30,12 @@ class Stage(
 
 /** A recipe made ready to be cooked step by step on this cooker. */
 class Guide(
+    val view: JSONObject, // the recipe as the core sent it: parsed again for other portions
     val id: String,
     val title: String,
-    val servings: Int?,
+    val servings: Int?, // what the recipe is written for
+    val people: Int?, // what the amounts below are for
+    val potG: Int, // the most that is in the pot at one time, from the weighed ingredients
     val minutes: Int,
     val ingredients: List<Item>,
     val stages: List<Stage>,
@@ -65,10 +68,16 @@ class Guide(
         private val EXTRAS = listOf("Pfanne", "Sieb", "Schüssel", "Form", "Backofen", "Blech")
         private val OFF = Regex("herausnehm|abnehm|entfern", RegexOption.IGNORE_CASE)
 
-        fun parse(view: JSONObject): Guide {
+        private val GRAMS_IN_TEXT = Regex("(\\d+)(\\s*(?:g|ml)\\b)")
+        private val STEAMER = Regex("dampfgaraufsatz|einlegeboden|(?<!/)varoma(?!/)", RegexOption.IGNORE_CASE)
+
+        /** [people]: scales the amounts from what the recipe is written for (needs its servings). */
+        fun parse(view: JSONObject, people: Int? = null): Guide {
             val recipe = view.optJSONObject("recipe") ?: view
+            val servings = if (recipe.isNull("servings")) null else recipe.optInt("servings").takeIf { it > 0 }
+            val factor = if (servings != null && people != null) people / servings.toDouble() else 1.0
             val raw = recipe.optJSONArray("ingredients") ?: JSONArray()
-            val ingredients = (0 until raw.length()).map { item(raw.getJSONObject(it)) }
+            val ingredients = (0 until raw.length()).map { item(raw.getJSONObject(it), factor) }
             val keys = ingredients.map(::keywords)
             val claimed = BooleanArray(ingredients.size)
             val steps = recipe.getJSONArray("steps")
@@ -78,7 +87,7 @@ class Guide(
             var seconds = 0
             for (s in 0 until steps.length()) {
                 val step = steps.getJSONObject(s)
-                var text = step.optString("text").trim()
+                var text = GRAMS_IN_TEXT.replace(step.optString("text").trim()) { "${Math.round(it.groupValues[1].toInt() * factor)}${it.groupValues[2]}" }
                 val machine = step.optJSONObject("machine")?.takeIf { step.optString("kind") == "machine" }
                 // A hand step at the end of a machine step gets its own screen after the run.
                 val after = ArrayList<String>()
@@ -128,10 +137,22 @@ class Guide(
             val tail = stages.drop(lastJob + 1)
             val moved = lastJob >= 0 && tail.none { st -> st.items.any { it.grams != null } }
             val all = (recipe.optJSONArray("steps")?.let { a -> (0 until a.length()).joinToString(" ") { a.getJSONObject(it).optString("text") } } ?: "")
+            // What goes into the pot adds up until something is decanted; the steamer on top does not count.
+            // shortcut: evaporation and what is taken out by hand are not subtracted, so this is the upper bound.
+            var pot = 0
+            var most = 0
+            for (st in stages) {
+                if (st.text.contains("umfüllen", true)) pot = 0
+                if (!STEAMER.containsMatchIn(st.text)) pot += st.items.sumOf { it.grams ?: 0 }
+                most = maxOf(most, pot)
+            }
             return Guide(
+                view = view,
                 id = recipe.optString("id"),
                 title = recipe.optString("title"),
-                servings = if (recipe.isNull("servings")) null else recipe.optInt("servings"),
+                servings = servings,
+                people = if (servings != null) people ?: servings else null,
+                potG = most,
                 minutes = (seconds + 59) / 60,
                 ingredients = ingredients,
                 stages = if (moved) stages.take(lastJob + 1) else stages,
@@ -176,19 +197,20 @@ class Guide(
             else -> x.toString().removeSuffix(".0").replace('.', ',')
         }
 
-        private fun item(i: JSONObject): Item {
+        private fun item(i: JSONObject, factor: Double): Item {
             val raw = i.optString("name").trim()
             val paren = PAREN.find(raw)?.groupValues?.get(1)?.trim().orEmpty()
             val parts = PAREN.replace(raw, "").split(',').map { it.trim() }.filter { it.isNotEmpty() }
             val name = parts.firstOrNull() ?: raw
             val note = (parts.drop(1) + paren).filter { it.isNotEmpty() }.joinToString(" · ")
-            val amount = if (i.isNull("amount")) null else i.optDouble("amount")
+            // Pieces in quarters ("1½ Zwiebeln"), never less than a quarter.
+            val amount = if (i.isNull("amount")) null else (i.optDouble("amount") * factor).let { if (factor == 1.0) it else maxOf(0.25, Math.round(it * 4) / 4.0) }
             val unit = if (i.isNull("unit")) "" else i.optString("unit").trim()
             val grams = when {
                 amount == null -> null
                 unit.equals("g", true) || unit.equals("ml", true) -> amount
                 unit.equals("kg", true) || unit.equals("l", true) -> amount * 1000
-                else -> Regex("^(\\d+)\\s*g$").find(paren)?.groupValues?.get(1)?.toDouble() // "Würfel Hefe (42 g)"
+                else -> Regex("^(\\d+)\\s*g$").find(paren)?.groupValues?.get(1)?.toDouble()?.times(factor) // "Würfel Hefe (42 g)"
             }?.let { Math.round(it).toInt() }
             val shown = listOfNotNull(amount?.let(::number), unit.takeIf { it.isNotEmpty() && it != "pcs" }).joinToString(" ")
             return Item(name, grams, if (grams != null) "$grams g" else shown, note)

@@ -64,6 +64,12 @@ class Cooker(private val open: () -> Link, private val pollMs: Long = 200) {
     val job get() = state.job
     var onChange: () -> Unit = {}
 
+    // Each tare moves the MCU's zero; adding what was on the scale keeps one fixed zero here, so the
+    // weight in the pot stays known across tares. 0 after [tare] with an empty plate.
+    @Volatile var zeroG = 0
+    var onZero: (Int) -> Unit = {}
+    val plateG get() = state.weightG + zeroG // on the plate, counted from the fixed zero
+
     fun start() {
         io.execute(::loop)
     }
@@ -250,8 +256,12 @@ class Cooker(private val open: () -> Link, private val pollMs: Long = 200) {
         quietUntil = now() + SILENCE_GRACE_MS
     }
 
-    fun tare() = call {
+    /** [empty]: nothing is on the plate, this becomes the fixed zero. */
+    fun tare(empty: Boolean = false) = call {
+        val before = state.weightG
         send("Tara", Method.TARE)
+        zeroG = if (empty) 0 else zeroG + before
+        onZero(zeroG)
         // Seen live: the first tare is sometimes ignored, so look and repeat once.
         if (abs(ask("Tara").weightG) > 2) send("Tara", Method.TARE)
     }

@@ -305,3 +305,17 @@ PYTHONPATH=core python tools/android_vectors.py   # Testvektoren für den Kotlin
   Heiß-Warnung ab 75 °C; „Deckel offen?“ = Gewichtssprung > 30 g bei ≥ 75 °C und < 500 U/min (am echten Gerät nicht
   geprüft). Vom Nutzer entschieden, siehe Mockups in `research/private/guided-mockups/`. Simulator dafür:
   `tools/simulator.py --fast 20 --pour`. Am 17.12. komplett gegen den Simulator durchgeklickt, NICHT am echten Topf.
+- 2026-12-17: **Profile, Portionen, Gewichtsbuch, Licht** (App + Core). Profile = Mealie-Nutzer
+  (`GET /api/profiles`), gewählt im Rezept-Sheet (Prefs `profile`), Favoriten zuerst + ★. Mealie v3.33 lässt Favoriten nur den
+  Nutzer selbst lesen/setzen (Admin-Token → 403 „Use the Admin API“) → pro Person eigenes Token in `OC_MEALIE_TOKENS`
+  (`user=token,…`, nur ENV; `mealie_*` wird nie mehr in config.json geschrieben). „Gekocht“ am Ende des geführten Kochens:
+  `POST /api/profiles/{user}/cooked/{id}` → Timeline-Eintrag mit `userId` (Admin-Token darf das) + `last-made`.
+  Geführtes Kochen: 1–4 Personen (`Guide.parse(view, people)`, Gramm in Zutaten UND Schritttext skaliert, Zeiten bleiben),
+  Topf max. `POT_MAX_G` = 2200 g (Xiaomi-Angabe 2,2 l, Max-Markierung am Gerät ungeprüft); Wiegen mit Toleranz `fits()`
+  (±5 %, mind. 2 g; zu viel = rot), „Auf 0 stellen“ beim Wiegen. Fester Nullpunkt im Treiber: `Cooker.zeroG` addiert bei
+  jeder Tara das Gewicht davor (Prefs `zero`), `plateG` = Gewicht ab festem Null. Gewichtsbuch: Differenz zwischen Laufende
+  und nächstem Laufstart (beide mit Deckel) = Zugabe, Verlust im Lauf = verdampft. Waage einmessen (Einstellungen → Anzeige):
+  leer → Tara(empty), Topf, Deckel, Messbecher → Prefs `pot_g/lid_g/cup_g`; ein MCU-Neustart verliert den festen Nullpunkt.
+  Helligkeit: Prefs `light` (fest) + `light_auto` (Lux aus HA, Core-Einstellung `ha_lux`/`OC_HA_LUX`, Kurve wie die Tablets
+  60/75/90/100 % ab 30/150/400/1000 lx, runter erst bei 30 % weniger, `lightFor()`). Tages-Themen mit mehr Kontrast
+  (dunklerer Text, weißeres Glas, dunkler Rand, dim/faint 0,82/0,62).

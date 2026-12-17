@@ -54,11 +54,12 @@ private val DAYS = listOf("Mo", "Di", "Mi", "Do", "Fr", "Sa", "So")
 fun ColumnScope.SettingsSheet(panel: Panel, grab: Modifier) {
     var page by remember { mutableIntStateOf(0) }
     Header("Einstellungen", "close-settings", grab) { panel.settingsOpen = false }
-    Segments(listOf("Kacheln", "Radio", "Wecker", "Gerät"), page, listOf("page-tiles", "page-radio", "page-wake", "page-device")) { page = it }
+    Segments(listOf("Kacheln", "Radio", "Wecker", "Anzeige", "Gerät"), page, listOf("page-tiles", "page-radio", "page-wake", "page-show", "page-device")) { page = it }
     when (page) {
         0 -> TilesPage(panel)
         1 -> StationsPage(panel)
         2 -> WakePage(panel)
+        3 -> ShowPage(panel)
         else -> DevicePage(panel)
     }
 }
@@ -211,6 +212,51 @@ private fun ColumnScope.WakePage(panel: Panel) {
 }
 
 // ---------------------------------------------------------------- the cooker
+
+private val CAL_STEPS = listOf(
+    "Topf abnehmen, nichts auf dem Gerät lassen" to "Leer – auf 0 stellen",
+    "Leeren Topf ohne Deckel einsetzen" to "Topf steht",
+    "Deckel aufsetzen und schließen" to "Deckel ist drauf",
+    "Messbecher in den Deckel setzen" to "Messbecher ist drin",
+)
+
+/** Screen light, and the scale learning what pot, lid and measuring cup weigh. */
+@Composable
+private fun ColumnScope.ShowPage(panel: Panel) = Page {
+    Group("Helligkeit")
+    val floor = panel.lightFloor
+    Row(Modifier.fillMaxWidth().height(72.dp), Arrangement.spacedBy(12.dp), Alignment.CenterVertically) {
+        Target("light-down", { panel.setLight((floor ?: 0.5f) - 0.1f, panel.lightAuto) }, Modifier.size(72.dp), shape = CircleShape) { Label("−", 32) }
+        Label(floor?.let { "${Math.round(it * 100)} %" } ?: "wie Android", 24, Modifier.weight(1f), weight = FontWeight.Medium, align = TextAlign.Center)
+        Target("light-up", { panel.setLight((floor ?: 0.4f) + 0.1f, panel.lightAuto) }, Modifier.size(72.dp), shape = CircleShape) { Label("+", 32) }
+    }
+    val lux = panel.home?.lux
+    Toggle(
+        "light-auto", "Heller, wenn es in der Küche hell ist",
+        if (lux != null) "Lichtsensor aus Home Assistant: ${Math.round(lux)} lx" else "Braucht einen Lichtsensor (ha_lux) am OpenCook-Server",
+        panel.lightAuto,
+    ) { panel.setLight(floor, !panel.lightAuto) }
+    if (floor != null) Toggle("light-system", "Android regeln lassen", null, false) { panel.setLight(null, false) }
+
+    Group("Waage einmessen")
+    val parts = panel.scaleParts
+    val step = panel.calStep
+    if (step in 0..3) {
+        val (what, done) = CAL_STEPS[step]
+        Label("${step + 1}/4  $what", 22, Modifier.padding(vertical = 8.dp), lines = 2, weight = FontWeight.Medium)
+        Label("Waage: ${panel.weight} g", 20, color = C.dim)
+        Row(Modifier.fillMaxWidth().height(76.dp), Arrangement.spacedBy(12.dp)) {
+            Action("cal-cancel", "Abbrechen", C.raised, C.text, Modifier.weight(1f).fillMaxHeight(), onClick = panel::calibrateCancel)
+            Action("cal-next", done, C.accent, C.ink, Modifier.weight(1.6f).fillMaxHeight(), onClick = panel::calibrateNext)
+        }
+    } else {
+        Label(
+            parts?.let { (pot, lid, cup) -> "Topf $pot g  ·  Deckel $lid g  ·  Messbecher $cup g" } ?: "Noch nicht eingemessen. Danach weiß das geführte Kochen, wie viel wirklich im Topf ist.",
+            20, Modifier.padding(vertical = 8.dp), lines = 3,
+        )
+        Action("cal-start", if (parts == null) "Waage einmessen" else "Neu einmessen", C.raised, C.text, Modifier.fillMaxWidth().height(76.dp), onClick = panel::calibrate)
+    }
+}
 
 @Composable
 private fun ColumnScope.DevicePage(panel: Panel) {

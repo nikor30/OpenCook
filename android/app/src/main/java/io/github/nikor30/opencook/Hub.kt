@@ -36,9 +36,13 @@ class HomeData(
     val present: Boolean? = null,
     val alerts: List<String> = emptyList(),
     val shopping: Boolean = false,
+    val lux: Float? = null, // light in the kitchen, when a sensor is chosen
 )
 
 /** A recipe as the list shows it. */
+/** Someone in the household (a Mealie user). [favorites]: recipe ids, null when the core may not read them. */
+class Profile(val user: String, val name: String, val favorites: Set<String>?)
+
 class RecipeCard(val id: String, val title: String, val steps: Int, val minutes: Int, val servings: Int?, val image: Boolean)
 
 /** A recipe to read through before cooking; [problems]: why this cooker cannot cook it. */
@@ -116,6 +120,7 @@ class Hub(private val base: () -> String) {
             present = if (view.isNull("present")) null else view.optBoolean("present"),
             alerts = view.optJSONArray("alerts")?.let { a -> (0 until a.length()).map { a.getString(it) } }.orEmpty(),
             shopping = view.optBoolean("shopping"),
+            lux = if (view.isNull("lux")) null else view.optDouble("lux").toFloat(),
         )
     }
 
@@ -189,6 +194,24 @@ class Hub(private val base: () -> String) {
 
     /** The recipe made ready for guided cooking on this cooker. */
     fun guide(id: String): Guide = Guide.parse(JSONObject(call("/api/recipes/$id")))
+
+    fun profiles(): List<Profile> {
+        val list = JSONArray(call("/api/profiles"))
+        return (0 until list.length()).map { i ->
+            val p = list.getJSONObject(i)
+            val fav = p.optJSONArray("favorites")
+            Profile(p.getString("user"), p.optString("name"), fav?.let { a -> (0 until a.length()).map { a.getString(it) }.toSet() })
+        }
+    }
+
+    fun favorite(user: String, recipeId: String, on: Boolean) {
+        call("/api/profiles/$user/favorites/$recipeId", "PUT", JSONObject().put("on", on))
+    }
+
+    /** Tells Mealie that [user] cooked this recipe. */
+    fun cooked(user: String, recipeId: String) {
+        call("/api/profiles/$user/cooked/$recipeId", "POST")
+    }
 
     /** Starts the cook mode with this recipe; the home screen then walks through its steps. */
     fun cook(id: String) {

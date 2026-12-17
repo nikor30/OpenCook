@@ -22,9 +22,32 @@ class GuideTest {
 
     private fun user(text: String) = JSONObject().put("kind", "user").put("text", text)
 
-    private fun recipe(ingredients: List<JSONObject>, steps: List<JSONObject>) = Guide.parse(
+    private fun recipe(ingredients: List<JSONObject>, steps: List<JSONObject>, people: Int? = null) = Guide.parse(
         JSONObject().put("recipe", JSONObject().put("id", "r").put("title", "Test").put("servings", 4).put("ingredients", JSONArray(ingredients)).put("steps", JSONArray(steps))),
+        people,
     )
+
+    @Test
+    fun portionsScaleWhatIsWeighedAndWhatTheStepsSay() {
+        val ingredients = listOf(ingredient("Zwiebel", 1.0, null), ingredient("Wasser", 800.0, "g"), ingredient("Brühe", 1.0, "l"))
+        val steps = listOf(
+            machine("Zwiebel in den Topf geben, 5 Sek./Stufe 5 zerkleinern.", 5, 10),
+            machine("500 g Wasser zugeben, 10 Min./100°C/Stufe 1 kochen.", 600, 2, 100),
+            machine("Die restlichen 300 g Wasser und die Brühe zugeben und 5 Min./100°C/Stufe 1 kochen.", 300, 2, 100),
+            user("Suppe umfüllen."),
+        )
+        val four = recipe(ingredients, steps)
+        assertEquals(4, four.people)
+        assertEquals(1800, four.potG) // 500 + 300 + 1000, the onion has no grams
+        val two = recipe(ingredients, steps, people = 2)
+        assertEquals(2, two.people)
+        assertEquals("½", two.stages[0].items.single().amount)
+        assertEquals("250 g Wasser zugeben, 10 Min./100°C/Stufe 1 kochen.", two.stages[1].text)
+        assertEquals(250, two.stages[1].items.single().grams)
+        assertEquals(listOf(150, 500), two.stages[2].items.map { it.grams })
+        assertEquals(900, two.potG)
+        assertEquals(600, two.stages[1].job!!.durationS) // times stay
+    }
 
     @Test
     fun tomatoSauceBecomesScreensWithItsIngredients() {

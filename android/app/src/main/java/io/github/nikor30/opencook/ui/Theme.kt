@@ -42,23 +42,23 @@ private fun theme(vararg argb: Long) = Theme(argb.map { Color(it) })
 
 val DUSK = theme(
     0xFF3B1E15, 0xFF170C09, 0x66FF9F2E, 0x577A2F5A, 0x4DE8472B, 0x425E8C4A,
-    0xFFFFF6EA, 0x1FFFFFFF, 0x10FFFFFF, 0x42FFFFFF, 0xF0FFF1DC, 0x70170C09, 0xFF4A2A1E, 0x24FFFFFF, 0x73FFFFFF,
+    0xFFFFF8EE, 0x29FFFFFF, 0x1AFFFFFF, 0x4DFFFFFF, 0xF0FFF1DC, 0x70170C09, 0xFF4A2A1E, 0x24FFFFFF, 0x8CFFFFFF,
     0xFFFFAA3C, 0xFFFF6F4A, 0xFF86DCF7, 0xFF7BD67F, 0xFFFF5F4A,
 )
 val NIGHT = theme(
     0xFF15111D, 0xFF07060A, 0x38C8742A, 0x662E2A5C, 0x2E6B2A22, 0x401F3A36,
-    0xFFE6DDD0, 0x16FFFFFF, 0x0CFFFFFF, 0x36FFFFFF, 0xD0E8D8B8, 0x8007060A, 0xFF241C22, 0x14FFFFFF, 0x4DFFFFFF,
+    0xFFF0E8DC, 0x20FFFFFF, 0x14FFFFFF, 0x40FFFFFF, 0xD0E8D8B8, 0x8007060A, 0xFF241C22, 0x14FFFFFF, 0x66FFFFFF,
     0xFFE8973A, 0xFFF0623F, 0xFF78C6E0, 0xFF6CC474, 0xFFF0553F,
 )
 val LOW_SUN = theme( // the hour after sunrise and before sunset
-    0xFFFFE3C4, 0xFFF7EDE0, 0xB3FFB870, 0xCCBFE0F2, 0x80FFCF9C, 0x99CDE5B8,
-    0xFF3A2A22, 0x8CFFFFFF, 0x59FFFFFF, 0xD9FFFFFF, 0xFFFFE2A8, 0xB3FFF7EC, 0xFFFFFBF5, 0x66FFFFFF, 0xCCFFFFFF,
-    0xFFF28C1E, 0xFFE8502A, 0xFF1C8DB8, 0xFF3DA957, 0xFFE0452F,
+    0xFFF7D6B2, 0xFFEFE2D0, 0xB3FFB870, 0xCCBFE0F2, 0x80FFCF9C, 0x99CDE5B8,
+    0xFF22170F, 0xBFFFFFFF, 0x8CFFFFFF, 0xF2FFFFFF, 0xFFFFE2A8, 0xB3FFF7EC, 0xFFFFFBF5, 0x66FFFFFF, 0x33000000,
+    0xFFE07B0C, 0xFFD9441E, 0xFF137BA3, 0xFF2E9A48, 0xFFD13A24,
 )
 val DAY = theme(
-    0xFFF6F2EA, 0xFFECE6DA, 0x8CFFE2A0, 0xB3CFE8F5, 0x59FFD0B0, 0x8CD3E8C0,
-    0xFF2B2420, 0x99FFFFFF, 0x66FFFFFF, 0xE6FFFFFF, 0xFFFFDF99, 0xBFFAF6EE, 0xFFFFFFFF, 0x73FFFFFF, 0xD9FFFFFF,
-    0xFFF08A1A, 0xFFE8502A, 0xFF1C8DB8, 0xFF3DA957, 0xFFE0452F,
+    0xFFEAE3D6, 0xFFDCD3C3, 0x8CFFE2A0, 0xB3CFE8F5, 0x59FFD0B0, 0x8CD3E8C0,
+    0xFF17120E, 0xCCFFFFFF, 0x99FFFFFF, 0xF7FFFFFF, 0xFFFFDF99, 0xBFFAF6EE, 0xFFFFFFFF, 0x73FFFFFF, 0x33000000,
+    0xFFE07B0C, 0xFFD9441E, 0xFF137BA3, 0xFF2E9A48, 0xFFD13A24,
 )
 
 /**
@@ -101,4 +101,20 @@ fun themeAt(hour: Float, rise: Float, set: Float): Theme {
     val (from, a) = keys[next - 1]
     val (to, b) = keys[next]
     return if (a === b) a else a.mix(b, (hour - from) / (to - from))
+}
+
+/**
+ * How bright the screen should be for the light in the room, as on the household's tablets: 60, 75, 90
+ * and 100 % from 30, 150, 400 and 1000 lx. Going down waits for 30 % less light, so a passing cloud
+ * does not make it flicker. [now] is the current level.
+ */
+fun lightFor(lux: Float, now: Float): Float {
+    val steps = listOf(30f to 0.6f, 150f to 0.75f, 400f to 0.9f, 1000f to 1f)
+    val up = steps.lastOrNull { lux >= it.first }?.second ?: 0f
+    val down = steps.lastOrNull { lux >= it.first * 0.7f }?.second ?: 0f
+    return when {
+        up > now -> up
+        down < now -> down
+        else -> now
+    }
 }

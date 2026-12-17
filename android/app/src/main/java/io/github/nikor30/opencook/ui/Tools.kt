@@ -354,7 +354,18 @@ fun ColumnScope.RecipesSheet(panel: Panel, grab: Modifier) {
 
 @Composable
 private fun ColumnScope.RecipeList(panel: Panel) {
-    val cards = panel.recipes
+    val fav = panel.favorites.orEmpty()
+    val cards = panel.recipes?.sortedByDescending { it.id in fav } // the person's favourites first
+    if (panel.profiles.isNotEmpty()) {
+        Row(Modifier.fillMaxWidth().padding(bottom = 12.dp), Arrangement.spacedBy(10.dp)) {
+            panel.profiles.forEach { p ->
+                val on = p.user == panel.profile
+                Target("profile-${p.user}", { panel.pickProfile(p.user) }, Modifier.weight(1f).height(60.dp), color = if (on) C.high else C.raised, shape = CircleShape) {
+                    Label(p.name, 20, weight = if (on) FontWeight.SemiBold else FontWeight.Normal)
+                }
+            }
+        }
+    }
     val running = panel.step?.takeIf { !it.finished }
     if (running != null) {
         Row(
@@ -416,7 +427,8 @@ private fun Card(panel: Panel, id: String, card: RecipeCard, modifier: Modifier)
             } else {
                 Box(frame.background(C.low), Alignment.Center) { Icon("recipes", color = C.faint, size = 56.dp) }
             }
-            Label(card.title, 20, Modifier.padding(start = 16.dp, end = 16.dp, top = 12.dp), weight = FontWeight.Medium, lines = 2)
+            val star = if (panel.favorites?.contains(card.id) == true) "★ " else ""
+            Label(star + card.title, 20, Modifier.padding(start = 16.dp, end = 16.dp, top = 12.dp), weight = FontWeight.Medium, lines = 2)
             Label(about(card), 14, Modifier.padding(horizontal = 16.dp), C.dim)
         }
     }
@@ -435,7 +447,17 @@ private fun ColumnScope.RecipePage(panel: Panel, recipe: RecipeDetail) {
         panel.pictures[recipe.card.id]?.let {
             Image(it, null, Modifier.fillMaxWidth().aspectRatio(16f / 9f).clip(RoundedCornerShape(28.dp)), contentScale = ContentScale.Crop)
         }
-        Label(about(recipe.card), 16, Modifier.padding(top = 16.dp, start = 4.dp), C.dim)
+        Row(Modifier.fillMaxWidth().padding(top = 16.dp, start = 4.dp), verticalAlignment = Alignment.CenterVertically) {
+            Label(about(recipe.card), 16, Modifier.weight(1f), C.dim)
+            val fav = panel.favorites
+            if (fav != null) {
+                val on = recipe.card.id in fav
+                val who = panel.profiles.firstOrNull { it.user == panel.profile }?.name.orEmpty()
+                Target("recipe-favorite", { panel.toggleFavorite(recipe.card.id) }, Modifier.height(56.dp), color = if (on) C.high else C.raised, shape = CircleShape) {
+                    Label(if (on) "★ Favorit von $who" else "☆ Favorit für $who", 18, Modifier.padding(horizontal = 20.dp))
+                }
+            }
+        }
         if (recipe.ingredients.isNotEmpty()) {
             Label("Zutaten", 24, Modifier.padding(top = 20.dp, start = 4.dp, bottom = 8.dp), weight = FontWeight.Medium)
             // With a shopping list in Home Assistant, a touch ticks what is missing at home.
