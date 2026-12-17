@@ -288,3 +288,12 @@ PYTHONPATH=core python tools/android_vectors.py   # Testvektoren für den Kotlin
   Mealie-Schritttext in Thermomix-Schreibweise („5 Min./100°C/Linkslauf/Stufe 1“) und laufen durch `thermomix_text`;
   Wiegen/Warten als Text „(200 g Mehl einwiegen)“/„(10 Min. warten)“. In OpenCook angelegte Rezepte bleiben lokal.
   Einkaufsliste: HA-Integration Mealie → `ha_shopping = todo.mealie_einkaufsliste`.
+- 2026-12-17: **Ein Core statt zwei:** der Core läuft jetzt in **CT 121 `opencook`** auf pve-max2 (192.168.10.54:8080, Docker,
+  `/opt/opencook` = Klon von GitHub main, Geheimnisse in `.env` 0600, Daten im Volume `opencook_opencook-data`).
+  Update: `cd /opt/opencook && git pull && docker compose up -d --build`. opencook.niko.de (NPM-Host 10) und Bimbis App
+  (`core`) zeigen dorthin. `opencook-screen.service` auf claudehome ist gestoppt und abgeschaltet, der alte Pi-Core
+  (opencook.niko.de bis heute, v0.1.0) gestoppt (`restart=no`, Volume bleibt). Der Core **liest** Bimbi nur (`AppReader`);
+  steuern kann nur die App. Darum zeigt die **HA-Integration direkt auf Bimbi** (192.168.10.220:8080, gleiche API, Starts
+  brauchen die Bestätigung am Gerät). HA installiert die Integration über die Integration „marketplace“ (kein HACS!) aus
+  GitHub main; neue Version: Eintrag neu laden (`config_entries/entry/<id>/reload`), `update.install` auf
+  `update.opencook_update`, HA neu starten. Integration 0.3.0 kennt `mode` whisk/gentle.
