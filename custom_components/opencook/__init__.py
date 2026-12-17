@@ -33,7 +33,7 @@ DURATION = vol.All(cv.positive_time_period, lambda period: int(period.total_seco
 START_SCHEMA = vol.Schema(
     {
         vol.Required("duration"): DURATION,
-        vol.Optional("mode", default="manual"): vol.In(["manual", "keep_warm", "knead"]),
+        vol.Optional("mode", default="manual"): vol.In(["manual", "keep_warm", "knead", "whisk", "gentle"]),
         vol.Optional("name"): cv.string,
         **RUN_FIELDS,
     }

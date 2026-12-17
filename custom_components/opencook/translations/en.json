@@ -92,7 +92,9 @@
       "options": {
         "manual": "Manual",
         "keep_warm": "Keep warm",
-        "knead": "Knead"
+        "knead": "Knead",
+        "whisk": "Whisk (max. speed 5)",
+        "gentle": "Blade cover (max. speed 1, reverse)"
       }
     }
   },
@@ -107,7 +109,7 @@
         },
         "mode": {
           "name": "Mode",
-          "description": "Manual, keep warm (60-80 °C) or knead."
+          "description": "Manual, keep warm (60-80 °C), knead, whisk insert or blade cover."
         },
         "temperature": {
           "name": "Temperature",

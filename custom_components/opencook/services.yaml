@@ -9,7 +9,7 @@ start:
       selector:
         select:
           translation_key: mode
-          options: [manual, keep_warm, knead]
+          options: [manual, keep_warm, knead, whisk, gentle]
     temperature:
       selector:
         number: { min: 0, max: 150, step: 5, unit_of_measurement: "°C" }

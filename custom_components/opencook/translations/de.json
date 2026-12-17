@@ -92,7 +92,9 @@
       "options": {
         "manual": "Manuell",
         "keep_warm": "Warmhalten",
-        "knead": "Kneten"
+        "knead": "Kneten",
+        "whisk": "Schneebesen (max. Stufe 5)",
+        "gentle": "Klingenschutz (max. Stufe 1, Linkslauf)"
       }
     }
   },
@@ -107,7 +109,7 @@
         },
         "mode": {
           "name": "Modus",
-          "description": "Manuell, Warmhalten (60–80 °C) oder Kneten."
+          "description": "Manuell, Warmhalten (60–80 °C), Kneten, Schneebesen oder Klingenschutz."
         },
         "temperature": {
           "name": "Temperatur",

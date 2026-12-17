@@ -1,13 +1,13 @@
 # Home Assistant
 
 Die Integration `custom_components/opencook` zeigt den Live-Zustand des Kochroboters in Home
-Assistant an und steuert ihn. Sie spricht nur mit dem OpenCook-Core (`docker compose up -d`,
-Port 8080), nie mit dem Gerät. Umgekehrt zeigt der Standby-Bildschirm des Geräts ausgewählte
-Home-Assistant-Entitäten ([unten](#home-assistant-auf-dem-standby-bildschirm)).
-
-Läuft auf dem Gerät die native App (`android/`), kann die Integration auch direkt auf das Gerät
-zeigen (dessen IP, Port `8080`): die App bietet dieselbe API. Starts warten dann immer auf die
-Bestätigung am Bildschirm.
+Assistant an und steuert ihn. Läuft auf dem Gerät die native App (`android/`, der Normalfall),
+zeigt die Integration **direkt auf das Gerät** (dessen IP, Port `8080`): die App bietet dieselbe
+API wie der Core, und Starts warten immer auf die Bestätigung am Bildschirm. Der OpenCook-Core
+liest das Gerät dann nur und kann es nicht steuern – für Rezepte, Statistik und Web-Oberfläche ist
+er trotzdem da. Ohne App (Core mit serieller Brücke) zeigt die Integration auf den Core.
+Umgekehrt zeigt der Standby-Bildschirm des Geräts ausgewählte Home-Assistant-Entitäten
+([unten](#home-assistant-auf-dem-standby-bildschirm)).
 
 ## Installation
 
@@ -18,7 +18,7 @@ Typ „Integration“ → OpenCook installieren → HA neu starten.
 kopieren und HA neu starten.
 
 Danach: Einstellungen → Geräte & Dienste → Integration hinzufügen → **OpenCook** → Host
-(z. B. `192.168.10.232`) und Port `8080`.
+(IP des Geräts, z. B. `192.168.10.220`) und Port `8080`.
 
 ## Entitäten
 
@@ -43,7 +43,7 @@ Voraussetzung: im Core ist unter Einstellungen → Gerät die serielle Brücke e
 
 | Dienst | Felder | Wirkung |
 | --- | --- | --- |
-| `opencook.start` | `duration` (Pflicht), `temperature` (35–150 °C), `speed` (0,5–10), `reverse`, `mode` (`manual`, `keep_warm`, `knead`), `name` | Kochauftrag |
+| `opencook.start` | `duration` (Pflicht), `temperature` (35–150 °C), `speed` (0,5–10), `reverse`, `mode` (`manual`, `keep_warm`, `knead`, `whisk` = Schneebesen bis Stufe 5, `gentle` = Klingenschutz bis Stufe 1), `name` | Kochauftrag |
 | `opencook.adjust` | `duration` (neue Restzeit), `temperature`, `speed`, `reverse` | laufenden Auftrag ändern |
 | `opencook.show_message` | `message` (Pflicht), `title`, `duration` (3–600 s) | Nachricht auf dem Bildschirm des Geräts |
 
