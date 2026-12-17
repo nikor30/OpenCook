@@ -9,6 +9,7 @@ import io.github.nikor30.opencook.driver.ControlError
 import io.github.nikor30.opencook.driver.CookerState
 import io.github.nikor30.opencook.driver.INSERT_MAX_SPEED
 import io.github.nikor30.opencook.driver.Job
+import org.json.JSONArray
 import org.json.JSONException
 import org.json.JSONObject
 import java.io.DataInputStream
@@ -43,6 +44,7 @@ class Api(port: Int, private val control: Control, private val radio: Radio) : N
             return when (path) {
                 "/api/state" -> json(stateJson(cooker.state))
                 "/api/control" -> view()
+                "/api/scale" -> json(scaleJson())
                 else -> error(Response.Status.NOT_FOUND, "Nicht gefunden.")
             }
         }
@@ -131,6 +133,14 @@ class Api(port: Int, private val control: Control, private val radio: Radio) : N
             )
         return json(out, if (waiting) Response.Status.ACCEPTED else Response.Status.OK)
     }
+
+    /** The scale log from RAM, for looking back after a restart of the MCU. */
+    private fun scaleJson() = JSONObject()
+        .put("zero_g", cooker.zeroG)
+        .put("empty_g", cooker.emptyG ?: JSONObject.NULL)
+        .put("log", JSONArray(cooker.scaleLog().map {
+            JSONObject().put("at_ms", it.atMs).put("raw_g", it.rawG).put("plate_g", it.plateG).put("note", it.note ?: JSONObject.NULL)
+        }))
 
     private fun json(body: JSONObject, status: Response.Status = Response.Status.OK) =
         newFixedLengthResponse(status, "application/json", body.toString())

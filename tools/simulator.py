@@ -4,7 +4,8 @@
     python tools/simulator.py [--weight 253]
 
 Prints `port <n>` and then one line `<method hex> <data hex>` per command it receives (status
-polls excluded). Reads `weight <g>` lines from stdin (tests: the pot boils down). Runs until killed.
+polls excluded). Reads `weight <g>` and `restart` (the MCU reboots) lines from stdin.
+Runs until killed.
 """
 
 from __future__ import annotations
@@ -35,6 +36,8 @@ def main() -> None:
             for line in sys.stdin:
                 if line.startswith("weight "):
                     sim.set_weight(int(line.split()[1]))
+                elif line.strip() == "restart":
+                    sim.restart()
 
         threading.Thread(target=commands_from_stdin, daemon=True).start()
         seen = 0

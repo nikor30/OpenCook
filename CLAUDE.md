@@ -339,3 +339,8 @@ PYTHONPATH=core python tools/android_vectors.py   # Testvektoren für den Kotlin
   Waage (`emptyG` = Topf + Deckel aus der Einmessung) und ≥ 200 g Inhalt; fällt der Inhalt 30 s lang unter 40 % des Starts, stoppt
   der Treiber lange Läufe selbst, kurze melden nur (`onDry` → `Panel.dry`: Ton, Hinweis, Handy). Joghurt jetzt 8 h. Simulator nimmt
   `weight <g>` auf stdin. Stundenflag-Dauern > 128 min sind am echten MCU noch NICHT beobachtet.
+- 2026-12-17 nachts: **Waagen-Log im RAM** (`Cooker.scaleLog`, 1 Eintrag/s, 10 min, Zeitstempel, `GET /api/scale` der App).
+  MCU-Neustart = verlorene Statusantwort(en) und danach ≈ 0 g (±3) wo vorher ≥ 20 g lagen → `zeroG` wird um den letzten
+  Wert verschoben, `plateG` läuft weiter (Notiz im Log). Eigene Tara setzt das Merkmal zurück. Simulator: `restart` auf stdin /
+  `C3osSimulator.restart()`. Ob der echte MCU beim Neustart wirklich schweigt und auf 0 tariert, ist NICHT beobachtet.
+  Grenze: wird während der Stille etwas aufgelegt/abgenommen, stimmt der Nullpunkt danach um genau diese Menge nicht.

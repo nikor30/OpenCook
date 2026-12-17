@@ -35,6 +35,9 @@ data class CookerState(
     val active get() = phase == Phase.RUNNING || phase == Phase.PAUSED || phase == Phase.LOCKING
 }
 
+/** One line of the scale log: wall clock, what the MCU reported, and the weight from the fixed zero. */
+data class ScaleEntry(val atMs: Long, val rawG: Int, val plateG: Int, val note: String? = null)
+
 enum class Phase { OFFLINE, IDLE, LOCKING, RUNNING, PAUSED, DONE, ERROR }
 
 /**
@@ -78,6 +81,27 @@ class Cooker(private val open: () -> Link, private val pollMs: Long = 200, priva
     private var lowSince = 0L
     private var dryTold = false
     val contentsG get() = emptyG?.let { plateG - it }
+
+    // The scale log in RAM: once a second, the last SCALE_LOG_S. When the MCU restarts it zeroes its
+    // scale with the pot still on; the log knows what stood there, so the fixed zero carries on.
+    private val scaleLog = ArrayDeque<ScaleEntry>()
+    private var missed = false // a status reply was lost since the last good one
+    fun scaleLog(): List<ScaleEntry> = synchronized(scaleLog) { scaleLog.toList() }
+
+    private fun log(raw: Int, note: String? = null) = synchronized(scaleLog) {
+        val t = System.currentTimeMillis()
+        if (note == null && scaleLog.lastOrNull()?.let { t - it.atMs < 1000 } == true) return
+        scaleLog.addLast(ScaleEntry(t, raw, raw + zeroG, note))
+        while (scaleLog.size > SCALE_LOG_S) scaleLog.removeFirst()
+    }
+
+    /** After a silence the MCU shows ~0 g where it showed a load: it restarted and re-zeroed. */
+    private fun carryZero(before: Status?, now: Status) {
+        if (!missed || before == null || abs(now.weightG) > RESET_NEAR_ZERO_G || abs(before.weightG) < RESET_MIN_LOAD_G) return
+        zeroG += before.weightG - now.weightG
+        onZero(zeroG)
+        log(now.weightG, "Steuergerät neu gestartet: Nullpunkt um ${before.weightG} g verschoben")
+    }
 
     fun start() {
         io.execute(::loop)
@@ -127,6 +151,7 @@ class Cooker(private val open: () -> Link, private val pollMs: Long = 200, priva
             read()
         } catch (e: Exception) {
             if (e !is SocketTimeoutException) drop()
+            missed = true
             // One lost reply is not a lost cooker: keep the last reading for a moment.
             if (before.reachable && enabled && now() - lastGood < OFFLINE_AFTER_MS) before else CookerState()
         }
@@ -178,10 +203,14 @@ class Cooker(private val open: () -> Link, private val pollMs: Long = 200, priva
             // Silent while it locks the lid: keep the last readings and say so.
             val known = last
             if (known == null || now() > quietUntil) throw e
+            missed = true
             return view(known.copy(status = Code.LOCKING, errorCode = 0), state.job)
         }
+        carryZero(last, s)
+        missed = false
         last = s
         lastGood = now()
+        log(s.weightG)
         // Standby after the quiet window: the run ended or was stopped on the device.
         val job = if (s.status == Code.STANDBY && now() > quietUntil) null else state.job
         return view(s, job)
@@ -306,6 +335,8 @@ class Cooker(private val open: () -> Link, private val pollMs: Long = 200, priva
         send("Tara", Method.TARE)
         zeroG = if (empty) 0 else zeroG + before
         onZero(zeroG)
+        missed = false // the drop to 0 is ours, not a restart
+        log(0, if (empty) "Tara leer" else "Tara bei $before g")
         // Seen live: the first tare is sometimes ignored, so look and repeat once.
         if (abs(ask("Tara").weightG) > 2) send("Tara", Method.TARE)
     }
@@ -355,6 +386,9 @@ class Cooker(private val open: () -> Link, private val pollMs: Long = 200, priva
         const val DRY_HOLD_MS = 30_000L
         const val MIN_FILL_G = 200 // long heated runs need at least this much in the pot
         private const val MIN_WATCH_G = 100
+        const val SCALE_LOG_S = 600
+        private const val RESET_NEAR_ZERO_G = 3
+        private const val RESET_MIN_LOAD_G = 20
         private val RUNNING = setOf(Code.COOKING, Code.KEEP_WARM, Code.PAUSED, Code.LOCKING)
     }
 }

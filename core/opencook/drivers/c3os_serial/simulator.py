@@ -9,6 +9,7 @@ from __future__ import annotations
 
 import socket
 import threading
+import time
 
 from opencook.drivers.c3os_serial.protocol import (
     CookProfile,
@@ -37,6 +38,7 @@ class C3osSimulator:
         self._thread: threading.Thread | None = None
         self._stop = threading.Event()
         self.commands: list[tuple[int, bytes]] = []  # alles außer STATUS, für Testprüfungen
+        self._mute_until = 0.0
 
     # -- Status aus Testsicht setzen --------------------------------------
     def set_status_code(self, code: int) -> None:
@@ -50,6 +52,12 @@ class C3osSimulator:
 
     def set_motor_rpm(self, rpm: int) -> None:
         self.status[12:14] = int(rpm).to_bytes(2, "little")
+
+    def restart(self, silent_s: float = 1.0) -> None:
+        """Wie ein MCU-Neustart: eine Weile keine Antwort, danach Standby und Waage auf 0."""
+        self._mute_until = time.monotonic() + silent_s
+        self._run = {}
+        self.status = bytearray(24)
 
     # -- Lebenszyklus ------------------------------------------------------
     @property
@@ -144,6 +152,8 @@ class C3osSimulator:
                 )  # Befehle sind big-endian
             except CRCError:
                 continue  # fehlerhafter Frame: ignorieren (die App retryt)
+            if time.monotonic() < self._mute_until:
+                continue  # startet gerade neu
             conn.sendall(self._reply(index, method, data))
 
     def _read_frame(self, conn: socket.socket) -> bytes | None:

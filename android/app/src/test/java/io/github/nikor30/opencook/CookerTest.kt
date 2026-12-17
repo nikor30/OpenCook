@@ -142,6 +142,19 @@ class CookerTest {
         await("scale shows $grams g") { cooker.state.weightG == grams }
     }
 
+    @Test fun aRestartOfTheMcuKeepsTheFixedZero() {
+        cooker.tare(empty = true)
+        weigh(2400) // pot, lid and food
+        cooker.tare() // someone zeroes for the next ingredient
+        await("tared") { cooker.state.weightG == 0 }
+        weigh(300)
+        assertEquals(2700, cooker.plateG)
+        simulator.outputStream.apply { write("restart\n".toByteArray()); flush() }
+        await("back after the restart", seconds = 8) { cooker.state.reachable && cooker.state.weightG == 0 && cooker.scaleLog().any { it.note != null && it.note!!.startsWith("Steuer") } }
+        assertEquals(2700, cooker.plateG) // carries on from the logged value
+        assertTrue(cooker.scaleLog().size > 1)
+    }
+
     @Test fun longHeatOnlyWithTheScaleAsAWatch() {
         val long = Job(durationS = 5 * 3600, tempC = 90, speedLevel = 2)
         assertThrows(ControlError::class.java) { cooker.start(long) } // not calibrated
