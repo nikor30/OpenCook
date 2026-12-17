@@ -1043,12 +1043,12 @@ class Panel(private val app: App) {
                 app.attention()
             }
             "running" -> {
-                weights.addLast(state.weightG)
+                weights.addLast(app.cooker.plateG) // from the fixed zero: a tare is no jump
                 if (weights.size > 3) weights.removeFirst()
                 // Stirring slowly leaves the weight alone; a jump while it is hot means a hand at the lid.
                 if (state.tempC >= HOT_WARN_C && state.motorRpm < 500 && weights.size == 3 && abs(weights.last() - weights.first()) > LID_JUMP_G) lidUntil = t + 8000
                 // Boiling away: more than 60 % of what was in the pot is gone during this run.
-                val gone = runFrom - (weights.average().toInt() + app.cooker.zeroG)
+                val gone = runFrom - weights.average().toInt()
                 if (!waterWarned && state.tempC >= 90 && inPotG >= 300 && weights.size == 3 && gone > inPotG * 0.6) {
                     waterWarned = true
                     app.attention(ToneGenerator.TONE_CDMA_ALERT_CALL_GUARD, 600, loud = true)

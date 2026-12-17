@@ -30,7 +30,7 @@ import kotlin.math.roundToInt
  * recipe is then written for that weight. Times and temperatures are starting values, not yet
  * cooked on the real pot.
  */
-class Program(val name: String, val sub: String, val icon: String, val weigh: String? = null, val build: (Int) -> JSONObject)
+class Program(val name: String, val sub: String, val picture: String, val weigh: String? = null, val build: (Int) -> JSONObject)
 
 // [level]: the cooker's level (1–10); hot runs are capped by the driver anyway.
 private fun run(text: String, seconds: Int, temp: Int?, level: Int?, reverse: Boolean = false) = JSONObject()
@@ -52,8 +52,8 @@ private fun recipe(id: String, title: String, servings: Int?, items: List<JSONOb
 )
 private fun part(w: Int, f: Double) = (w * f).roundToInt()
 
-private fun dough(name: String, water: Double, salt: Double, yeast: Double, oil: Double) =
-    Program(name, "Mehl wiegen, Bimbi rechnet den Rest", "leaf", "Mehl") { flour ->
+private fun dough(name: String, picture: String, water: Double, salt: Double, yeast: Double, oil: Double) =
+    Program(name, "Mehl wiegen, Bimbi rechnet den Rest", picture, "Mehl") { flour ->
         recipe(
             name.lowercase(), name, null,
             listOfNotNull(g("lauwarmes Wasser", part(flour, water)), g("frische Hefe", part(flour, yeast)), g("Salz", part(flour, salt)), if (oil > 0) g("Olivenöl", part(flour, oil)) else null),
@@ -64,7 +64,7 @@ private fun dough(name: String, water: Double, salt: Double, yeast: Double, oil:
         )
     }
 
-private fun sousVide(what: String, temp: Int, minutes: Int) = Program("Sous-vide $what", "$temp °C · $minutes Min.", "thermo") { _ ->
+private fun sousVide(what: String, picture: String, temp: Int, minutes: Int) = Program("Sous-vide $what", "$temp °C · $minutes Min.", picture) { _ ->
     recipe(
         "sv-${what.lowercase()}", "Sous-vide $what", null, listOf(g("Wasser", 1500)),
         listOf(
@@ -76,13 +76,13 @@ private fun sousVide(what: String, temp: Int, minutes: Int) = Program("Sous-vide
 }
 
 val PROGRAMS = listOf(
-    Program("Vorspülen", "Topf nach dem Kochen säubern", "drop") { _ ->
+    Program("Vorspülen", "Topf nach dem Kochen säubern", "rinse") { _ ->
         recipe(
             "rinse", "Vorspülen", null, listOf(g("Wasser", 500)),
             listOf(run("Wasser und einen Spritzer Spülmittel einfüllen, 2 Min./60°C/Stufe 5 spülen.", 120, 60, 5), hand("Spülwasser ausgießen und den Topf klar ausspülen.")),
         )
     },
-    Program("Nudeln", "Wasser und Salz passend zur Menge", "cook") { _ ->
+    Program("Nudeln", "Wasser und Salz passend zur Menge", "pasta") { _ ->
         recipe(
             "pasta", "Nudeln", 2, listOf(g("Wasser", 1200), g("Salz", 12), g("Nudeln", 200)),
             listOf(
@@ -92,7 +92,7 @@ val PROGRAMS = listOf(
             ),
         )
     },
-    Program("Reis", "im Garkorb, locker und körnig", "cook") { _ ->
+    Program("Reis", "im Garkorb, locker und körnig", "rice") { _ ->
         recipe(
             "rice", "Reis", 2, listOf(g("Wasser", 1000), g("Salz", 5), g("Reis", 150)),
             listOf(
@@ -101,31 +101,31 @@ val PROGRAMS = listOf(
             ),
         )
     },
-    Program("Quinoa", "wiegen, Bimbi gibt das Wasser dazu", "leaf", "Quinoa (gewaschen)") { w ->
+    Program("Quinoa", "wiegen, Bimbi gibt das Wasser dazu", "quinoa", "Quinoa (gewaschen)") { w ->
         recipe(
             "quinoa", "Quinoa", null, listOf(g("Wasser", part(w, 2.0)), g("Salz", part(w, 0.01))),
             listOf(run("Wasser und Salz zugeben, 15 Min./100°C/Linkslauf/Stufe 1 köcheln.", 900, 100, 1, true), hand("Im geschlossenen Topf 5 Min. quellen lassen.")),
         )
     },
-    Program("Milchreis", "wiegen, Bimbi gibt Milch und Zucker dazu", "cook", "Milchreis") { w ->
+    Program("Milchreis", "wiegen, Bimbi gibt Milch und Zucker dazu", "rice-pudding", "Milchreis") { w ->
         recipe(
             "ricepudding", "Milchreis", null, listOf(g("Milch", part(w, 4.0)), g("Zucker", part(w, 0.2))),
             listOf(run("Milch und Zucker zugeben, 35 Min./90°C/Linkslauf/Stufe 1 garen.", 2100, 90, 1, true), hand("Nach Belieben mit Zimt und Zucker servieren.")),
         )
     },
-    Program("Polenta", "wiegen, Bimbi gibt das Wasser dazu", "cook", "Polenta (Maisgrieß)") { w ->
+    Program("Polenta", "wiegen, Bimbi gibt das Wasser dazu", "corn", "Polenta (Maisgrieß)") { w ->
         recipe(
             "polenta", "Polenta", null, listOf(g("Wasser", part(w, 4.0)), g("Salz", part(w, 0.03))),
             listOf(run("Wasser und Salz zugeben, 12 Min./100°C/Linkslauf/Stufe 2 köcheln.", 720, 100, 2, true), hand("Nach Belieben Butter und Parmesan unterrühren.")),
         )
     },
-    dough("Pizzateig", 0.62, 0.025, 0.01, 0.02),
-    dough("Brotteig", 0.68, 0.02, 0.02, 0.0),
-    dough("Brötchenteig", 0.58, 0.02, 0.03, 0.03),
-    Program("Teig gehen lassen", "45 Min. bei 35 °C", "timer") { _ ->
+    dough("Pizzateig", "pizza", 0.62, 0.025, 0.01, 0.02),
+    dough("Brotteig", "bread", 0.68, 0.02, 0.02, 0.0),
+    dough("Brötchenteig", "rolls", 0.58, 0.02, 0.03, 0.03),
+    Program("Teig gehen lassen", "45 Min. bei 35 °C", "rise") { _ ->
         recipe("rise", "Teig gehen lassen", null, emptyList(), listOf(run("Teig in den Topf geben, im geschlossenen Topf 45 Min./35°C gehen lassen.", 2700, 35, null)))
     },
-    Program("Joghurt", "8 Std. bei 42 °C", "thermo") { _ ->
+    Program("Joghurt", "8 Std. bei 42 °C", "yogurt") { _ ->
         recipe(
             "yogurt", "Joghurt", null, listOf(g("H-Milch", 1000), g("Naturjoghurt", 150)),
             listOf(
@@ -135,7 +135,7 @@ val PROGRAMS = listOf(
             ),
         )
     },
-    Program("Schokolade temperieren", "Kuvertüre glänzend und knackig", "drop") { _ ->
+    Program("Schokolade temperieren", "Kuvertüre glänzend und knackig", "chocolate") { _ ->
         recipe(
             "chocolate", "Schokolade temperieren", null, listOf(g("Kuvertüre", 300)),
             listOf(
@@ -146,11 +146,20 @@ val PROGRAMS = listOf(
             ),
         )
     },
-    sousVide("Lachs", 50, 25),
-    sousVide("Hähnchenbrust", 63, 90),
-    sousVide("Rinderfilet", 56, 120),
-    sousVide("Eier", 63, 45),
+    sousVide("Lachs", "fish", 50, 25),
+    sousVide("Hähnchenbrust", "chicken", 63, 90),
+    sousVide("Rinderfilet", "steak", 56, 120),
+    sousVide("Eier", "egg", 63, 45),
 )
+
+/** How the sheet sorts them: what one looks for first. */
+val GROUPS: List<Pair<String, List<Program>>> = listOf(
+    "Beilagen" to listOf("Nudeln", "Reis", "Quinoa", "Polenta"),
+    "Teige" to listOf("Pizzateig", "Brotteig", "Brötchenteig", "Teig gehen lassen"),
+    "Süßes" to listOf("Milchreis", "Joghurt", "Schokolade temperieren"),
+    "Sous-vide" to listOf("Sous-vide Lachs", "Sous-vide Hähnchenbrust", "Sous-vide Rinderfilet", "Sous-vide Eier"),
+    "Pflege" to listOf("Vorspülen"),
+).map { (group, names) -> group to names.map { n -> PROGRAMS.first { it.name == n } } }
 
 /** The smart programmes: pick one; the ones that weigh first show the scale before the recipe. */
 @Composable
@@ -159,6 +168,7 @@ fun ColumnScope.SmartSheet(panel: Panel, grab: Modifier) {
     Header(weighing?.name ?: "AI-Cooking", "close-tool", grab) { panel.open(null) }
     if (weighing != null) {
         Column(Modifier.weight(1f).fillMaxWidth(), Arrangement.Center, Alignment.CenterHorizontally) {
+            Picture(weighing.picture, Modifier.padding(bottom = 16.dp), size = 120.dp)
             Label("${weighing.weigh} in den Topf geben", 28, weight = FontWeight.SemiBold, align = TextAlign.Center, lines = 2)
             Label("${number(panel.weight)} g", 96, weight = FontWeight.SemiBold)
             Label("Bimbi schreibt das Rezept für genau diese Menge.", 20, color = C.dim, align = TextAlign.Center, lines = 2)
@@ -171,18 +181,23 @@ fun ColumnScope.SmartSheet(panel: Panel, grab: Modifier) {
     }
     Label("Bimbi schreibt das Rezept selbst und führt dich durch. Zeiten sind Startwerte.", 18, Modifier.padding(bottom = 12.dp), C.dim, lines = 2)
     Column(Modifier.weight(1f).fillMaxWidth().verticalScroll(rememberScrollState()), Arrangement.spacedBy(12.dp)) {
-        PROGRAMS.chunked(2).forEachIndexed { row, pair ->
-            Row(Modifier.fillMaxWidth().height(120.dp), Arrangement.spacedBy(12.dp)) {
-                pair.forEachIndexed { i, p ->
-                    Target("smart:${row * 2 + i}", { panel.smartChoose(p) }, Modifier.weight(1f).fillMaxHeight(), align = Alignment.TopStart) {
-                        Column(Modifier.padding(16.dp), Arrangement.spacedBy(6.dp)) {
-                            Icon(p.icon, color = C.accent, size = 28.dp)
-                            Label(p.name, 20, weight = FontWeight.Medium, lines = 1)
-                            Label(p.sub, 14, color = C.dim, lines = 2)
+        for ((group, programs) in GROUPS) {
+            Label(group, 20, Modifier.padding(top = 8.dp, start = 4.dp), C.dim, weight = FontWeight.SemiBold)
+            programs.chunked(2).forEach { pair ->
+                Row(Modifier.fillMaxWidth().height(116.dp), Arrangement.spacedBy(12.dp)) {
+                    pair.forEach { p ->
+                        Target("smart:${PROGRAMS.indexOf(p)}", { panel.smartChoose(p) }, Modifier.weight(1f).fillMaxHeight(), align = Alignment.CenterStart) {
+                            Row(Modifier.padding(horizontal = 14.dp), Arrangement.spacedBy(14.dp), Alignment.CenterVertically) {
+                                Picture(p.picture, size = 64.dp)
+                                Column(verticalArrangement = Arrangement.spacedBy(4.dp)) {
+                                    Label(p.name.removePrefix("$group "), 20, weight = FontWeight.Medium, lines = 1)
+                                    Label(p.sub, 14, color = C.dim, lines = 2)
+                                }
+                            }
                         }
                     }
+                    if (pair.size == 1) Spacer(Modifier.weight(1f))
                 }
-                if (pair.size == 1) Spacer(Modifier.weight(1f))
             }
         }
         Spacer(Modifier.height(28.dp))

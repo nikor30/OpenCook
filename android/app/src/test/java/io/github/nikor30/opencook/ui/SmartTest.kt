@@ -40,4 +40,10 @@ class SmartTest {
         assertEquals(listOf("gentle", "gentle"), g.stages.mapNotNull { it.job?.mode })
         assertFalse(g.stages[1].auto) // the fish goes in by hand
     }
+
+    @Test
+    fun everyProgrammeHasOneGroupAndAPicture() {
+        assertEquals(PROGRAMS.map { it.name }.sorted(), GROUPS.flatMap { (_, ps) -> ps.map { it.name } }.sorted())
+        for (p in PROGRAMS) assertTrue(p.picture, PICTURES[p.picture].orEmpty().isNotEmpty())
+    }
 }

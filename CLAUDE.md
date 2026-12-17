@@ -344,3 +344,8 @@ PYTHONPATH=core python tools/android_vectors.py   # Testvektoren für den Kotlin
   Wert verschoben, `plateG` läuft weiter (Notiz im Log). Eigene Tara setzt das Merkmal zurück. Simulator: `restart` auf stdin /
   `C3osSimulator.restart()`. Ob der echte MCU beim Neustart wirklich schweigt und auf 0 tariert, ist NICHT beobachtet.
   Grenze: wird während der Stille etwas aufgelegt/abgenommen, stimmt der Nullpunkt danach um genau diese Menge nicht.
+- 2026-12-17 nachts: **AI-Cooking mit Bildern und Gruppen**: farbige Bilder je Programm (`ui/Pictures.kt`, 48er-Raster,
+  Füllungen + Striche, einmal ins Bitmap gemalt über `Picture()`), Gruppen `GROUPS` (Beilagen, Teige, Süßes, Sous-vide,
+  Pflege; Test prüft, dass jedes Programm genau einmal vorkommt). Vorschau der Bilder ohne Gerät: SVG-Pfade per Playwright
+  rendern. Geführtes Kochen: „Auf 0 stellen“ jetzt in der Topf-Anzeige jedes Schritts (auch im Lauf); Deckel-/Wasserwächter
+  rechnen mit `plateG`, damit eine Tara kein Sprung ist. App-Extra `--es open <sheet>` öffnet ein Sheet (nur Anzeige).

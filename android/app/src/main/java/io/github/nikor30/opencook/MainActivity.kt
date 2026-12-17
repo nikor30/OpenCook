@@ -43,12 +43,14 @@ class MainActivity : ComponentActivity() {
     }
 
     // For setting up and testing over adb: am start … --es link tcp:127.0.0.1:5300 --es core http://…
-    // and --ef hour 13.5 to see the screen as at half past one (--ef hour -1 follows the clock again).
+    // and --ef hour 13.5 to see the screen as at half past one (--ef hour -1 follows the clock again);
+    // --es open smart shows a sheet (only shows it: nothing starts).
     private fun adopt(intent: Intent) {
         val link = intent.getStringExtra("link")
         val core = intent.getStringExtra("core")
         if (link != null || core != null) app.configure(link, core)
         if (intent.hasExtra("hour")) app.panel.hourOverride = intent.getFloatExtra("hour", 12f).takeIf { it in 0f..24f }
+        intent.getStringExtra("open")?.let { app.panel.open(it) }
     }
 
     override fun onStart() {

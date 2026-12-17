@@ -295,7 +295,7 @@ private fun TimerChip(panel: Panel, text: String) {
 
 /** What is in the pot: a bar up to the most the bowl takes, what went in and what boiled away. */
 @Composable
-private fun Fill(panel: Panel) {
+private fun Fill(panel: Panel, tare: Boolean = true) {
     val now = panel.potNow
     val color = if (now > POT_MAX_G) C.danger else if (now > POT_MAX_G * 0.9f) C.accent else C.ok
     Column(Modifier.fillMaxWidth().glass(C.low, RoundedCornerShape(24.dp)).padding(horizontal = 22.dp, vertical = 14.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
@@ -312,6 +312,14 @@ private fun Fill(panel: Panel) {
             "verdampft ${number(panel.lostG)} g".takeIf { panel.lostG > 0 },
         )
         if (parts.isNotEmpty()) Label(parts.joinToString("  ·  "), 18, color = C.dim)
+        // The fixed zero keeps the pot's count, so zeroing here only resets what the scale shows.
+        if (tare) Row(verticalAlignment = Alignment.CenterVertically) {
+            Icon("scale", color = C.dim)
+            Label("Waage ${number(panel.weight)} g", 20, Modifier.weight(1f).padding(start = 10.dp), color = C.dim)
+            Target("guide-tare", panel::guideTare, Modifier.height(52.dp), shape = CircleShape) {
+                Label("Auf 0 stellen", 20, Modifier.padding(horizontal = 22.dp))
+            }
+        }
     }
 }
 
@@ -425,7 +433,7 @@ private fun ColumnScope.Prepare(panel: Panel, g: Guide, stage: Stage) {
                     Warn("Passt nicht mehr ganz", "Mit ${weighed.name} wären es über ${number(POT_MAX_G)} g im Topf.")
                 }
                 if (weighed != null) Scale(panel, weighed)
-                if (panel.startedG != null || panel.potNow > 0) Fill(panel)
+                Fill(panel, tare = weighed == null)
                 Label(stage.text, if (big) 36 else 24, Modifier.fillMaxWidth().glass(C.low, RoundedCornerShape(28.dp)).padding(24.dp), weight = if (big) FontWeight.SemiBold else FontWeight.Normal, lines = 6, align = if (big) TextAlign.Center else TextAlign.Start)
                 Items(panel, stage, Modifier.weight(1f, fill = false))
                 if (stage.job == null) TimerChip(panel, stage.text)
