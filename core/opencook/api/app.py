@@ -24,6 +24,7 @@ from pydantic import BaseModel
 
 from opencook.api import control as control_api
 from opencook.api import home as home_api
+from opencook.api import profiles as profiles_api
 from opencook.api.cooking import CookController, make_router
 from opencook.db import make_engine
 from opencook.drivers.base import CookerControl, CookerReader, CookerState
@@ -209,6 +210,7 @@ def create_app(
     app.include_router(make_router(recipes, cook))
     app.include_router(control_api.make_router(control, is_panel, poller.poke))
     app.include_router(home_api.make_router(ha, settings_store.load, is_panel))
+    app.include_router(profiles_api.make_router(recipes, settings_store.load, mealie_transport))
 
     @app.get("/api/state")
     async def get_state() -> CookerState:

@@ -293,3 +293,17 @@ def test_warnings_and_the_shopping_list_are_chosen_in_the_settings(tmp_path: Pat
 def test_a_todo_list_shows_how_much_is_open() -> None:
     t = tile({"entity_id": "todo.einkauf", "state": "3", "attributes": {}}, date(2026, 12, 15))
     assert (t.value, t.icon) == ("3 offen", "list")
+
+
+def test_a_light_sensor_reports_lux(tmp_path: Path) -> None:
+    STATES["sensor.garten_lux"] = {"state": "412.5", "attributes": {}, "last_changed": "x"}
+    try:
+        with make(
+            tmp_path, FakeHA(), ha_entities=["light.kueche"], ha_lux="sensor.garten_lux"
+        ) as c:
+            lux = c.get("/api/home").json()["lux"]
+            bad = c.put("/api/settings", json={"ha_lux": "light.kueche"}).status_code
+    finally:
+        del STATES["sensor.garten_lux"]
+    assert lux == 412.5
+    assert bad == 422

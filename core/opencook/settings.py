@@ -22,6 +22,10 @@ ENTITY_PATTERN = re.compile(r"^[a-z0-9_]+\.[a-z0-9_]+$")
 MAX_HA_ENTITIES = 18
 
 
+# Read from the environment on every start, never written to the settings file.
+ENV_ONLY = {"mealie_url", "mealie_token", "mealie_tokens"}
+
+
 class DeviceSettings(BaseModel):
     ip: str = ""
     token: str = ""
@@ -40,6 +44,10 @@ class DeviceSettings(BaseModel):
     # Mealie keeps the recipes; the core copies them every few minutes (env only, like a secret).
     mealie_url: str = ""
     mealie_token: str = ""
+    # Only a Mealie user may change their own favourites: username → their token (env only).
+    mealie_tokens: dict[str, str] = {}
+    # An illuminance sensor: the cooker's screen gets brighter with the light in the room.
+    ha_lux: str = ""
 
     @property
     def configured(self) -> bool:
@@ -70,6 +78,8 @@ class SettingsUpdate(BaseModel):
     ha_alerts: list[str] | None = None
     # Empty string removes the shopping list.
     ha_shopping: str | None = None
+    # Empty string removes the light sensor.
+    ha_lux: str | None = None
 
     @field_validator("serial")
     @classmethod
@@ -130,6 +140,16 @@ class SettingsUpdate(BaseModel):
             raise ValueError("die Einkaufsliste ist eine todo.*-Entität")
         return value
 
+    @field_validator("ha_lux")
+    @classmethod
+    def _check_ha_lux(cls, value: str | None) -> str | None:
+        if value is None:
+            return None
+        value = value.strip().lower()
+        if value and not (ENTITY_PATTERN.fullmatch(value) and value.startswith("sensor.")):
+            raise ValueError("der Lichtsensor ist eine sensor.*-Entität")
+        return value
+
     @field_validator("ip")
     @classmethod
     def _check_ip(cls, value: str | None) -> str | None:
@@ -166,6 +186,7 @@ class SettingsView(BaseModel):
     ha_wake: list[str]
     ha_alerts: list[str]
     ha_shopping: str
+    ha_lux: str
 
     @classmethod
     def of(cls, settings: DeviceSettings) -> SettingsView:
@@ -182,6 +203,7 @@ class SettingsView(BaseModel):
             ha_wake=settings.ha_wake,
             ha_alerts=settings.ha_alerts,
             ha_shopping=settings.ha_shopping,
+            ha_lux=settings.ha_lux,
         )
 
 
@@ -207,6 +229,12 @@ class SettingsStore:
                 ha_shopping=os.environ.get("OC_HA_SHOPPING", ""),
                 mealie_url=os.environ.get("OC_MEALIE_URL", "").rstrip("/"),
                 mealie_token=os.environ.get("OC_MEALIE_TOKEN", ""),
+                mealie_tokens=dict(
+                    pair.split("=", 1)
+                    for pair in os.environ.get("OC_MEALIE_TOKENS", "").split(",")
+                    if "=" in pair
+                ),
+                ha_lux=os.environ.get("OC_HA_LUX", ""),
             ),
         )
 
@@ -225,7 +253,7 @@ class SettingsStore:
         # Contains the device token: readable by the service user only.
         fd = os.open(tmp, os.O_WRONLY | os.O_CREAT | os.O_TRUNC, 0o600)
         with os.fdopen(fd, "w", encoding="utf-8") as f:
-            f.write(settings.model_dump_json(indent=2))
+            f.write(settings.model_dump_json(indent=2, exclude=ENV_ONLY))
         tmp.replace(self._path)
 
     def apply(self, update: SettingsUpdate) -> tuple[DeviceSettings, bool]:

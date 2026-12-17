@@ -4,14 +4,19 @@ from __future__ import annotations
 
 import asyncio
 import copy
+import json
 from typing import Any
 from uuid import UUID
 
 import httpx
+from fastapi.testclient import TestClient
 
+from opencook.api.app import UnconfiguredReader, create_app
+from opencook.history.store import HistoryStore
 from opencook.recipes import mealie
 from opencook.recipes.models import MachineStep, Recipe, Source, UserStep
 from opencook.recipes.store import RecipeStore
+from opencook.settings import DeviceSettings, SettingsStore
 
 BASE = "http://mealie:9000"
 SOUP: dict[str, Any] = {
@@ -98,3 +103,81 @@ def test_a_recipe_without_steps_is_skipped() -> None:
     report, _ = run(store, [empty])
     assert report.failed == ["Suppe"]
     assert store.list() == []
+
+
+# ---------------------------------------------------------------- profiles, favourites, cooked
+
+USERS = [
+    {"id": "u-niko", "username": "niko", "fullName": "Niko"},
+    {"id": "u-silvie", "username": "silvie", "fullName": "Silvie"},
+    {"id": "u-niki", "username": "niki", "fullName": "Niki"},
+]
+
+
+def household(calls: list[tuple[str, str, Any]]) -> httpx.MockTransport:
+    def answer(request: httpx.Request) -> httpx.Response:
+        token = request.headers["authorization"].removeprefix("Bearer ")
+        body = request.content and json.loads(request.content)
+        calls.append((request.method, request.url.path, body or token))
+        if request.url.path == "/api/admin/users":
+            return httpx.Response(200, json={"items": USERS})
+        if request.url.path == "/api/users/self":
+            return httpx.Response(200, json={"username": "niko"})
+        if request.url.path == "/api/users/self/favorites":
+            mine = {"secret": SOUP["id"], "silvie-key": "x"}[token]
+            return httpx.Response(200, json={"ratings": [{"recipeId": mine, "isFavorite": True}]})
+        return httpx.Response(200 if request.method != "POST" else 201, json={})
+
+    return httpx.MockTransport(answer)
+
+
+def kitchen(calls: list[tuple[str, str, Any]]) -> TestClient:
+    store = RecipeStore.in_memory()
+    store.put(mealie.convert(SOUP, f"{BASE}/g/familie/r/suppe"))
+    settings = DeviceSettings(
+        mealie_url=BASE,
+        mealie_token="secret",  # noqa: S106
+        mealie_tokens={"silvie": "silvie-key"},
+    )
+    app = create_app(
+        reader_factory=lambda _: UnconfiguredReader(),
+        store=HistoryStore.in_memory(),
+        recipes=store,
+        settings_store=SettingsStore(None, settings),
+        mealie_transport=household(calls),
+    )
+    return TestClient(app)
+
+
+def test_profiles_show_favourites_only_where_a_token_is_known() -> None:
+    calls: list[tuple[str, str, Any]] = []
+    people = kitchen(calls).get("/api/profiles").json()
+    assert [(p["user"], p["favorites"]) for p in people] == [
+        ("niko", [SOUP["id"]]),
+        ("silvie", ["x"]),
+        ("niki", None),  # no token: Mealie would refuse
+    ]
+    assert all("key" not in p for p in people)
+
+
+def test_a_favourite_is_set_with_the_users_own_token() -> None:
+    calls: list[tuple[str, str, Any]] = []
+    client = kitchen(calls)
+    assert (
+        client.put(f"/api/profiles/silvie/favorites/{SOUP['id']}", json={"on": True}).status_code
+        == 204
+    )
+    assert ("POST", "/api/users/u-silvie/favorites/suppe", "silvie-key") in calls
+    assert (
+        client.put(f"/api/profiles/niki/favorites/{SOUP['id']}", json={"on": True}).status_code
+        == 403
+    )
+
+
+def test_cooked_goes_to_the_timeline_in_the_users_name() -> None:
+    calls: list[tuple[str, str, Any]] = []
+    assert kitchen(calls).post(f"/api/profiles/niki/cooked/{SOUP['id']}").status_code == 204
+    event = next(c[2] for c in calls if c[1] == "/api/recipes/timeline/events")
+    assert event["userId"] == "u-niki"
+    assert event["recipeId"] == SOUP["id"]
+    assert any(c[:2] == ("PATCH", "/api/recipes/suppe/last-made") for c in calls)

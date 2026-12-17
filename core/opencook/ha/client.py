@@ -209,6 +209,8 @@ class HomeView(BaseModel):
     alerts: list[str] = []
     # A shopping list is chosen: recipes can add their ingredients.
     shopping: bool = False
+    # Light in the room in lux, when a sensor is chosen and reports a number.
+    lux: float | None = None
 
 
 class EntityOption(BaseModel):
@@ -305,6 +307,13 @@ def tile(entity: dict[str, Any], today: date) -> Tile:
     return out
 
 
+def _lux(state: str) -> float | None:
+    try:
+        return float(state)
+    except ValueError:  # "unavailable", "unknown"
+        return None
+
+
 def present(sensors: list[dict[str, Any]], now: datetime) -> bool | None:
     """Whether a sensor is on or went off a moment ago; None when none of them answers."""
     known = [s for s in sensors if s.get("state") in ("on", "off")]
@@ -385,6 +394,7 @@ class HomeAssistant:
             "",
             *settings.ha_alerts,
             settings.ha_shopping,
+            settings.ha_lux,
         )
         if self._cache and self._cache[1] == key and time.monotonic() - self._cache[0] < CACHE_S:
             return self._cache[2]
@@ -407,6 +417,7 @@ class HomeAssistant:
             entities = list(await asyncio.gather(*(one(e) for e in settings.ha_entities)))
             sensors = list(await asyncio.gather(*(one(e) for e in settings.ha_wake)))
             warnings = list(await asyncio.gather(*(one(e) for e in settings.ha_alerts)))
+            light = await one(settings.ha_lux) if settings.ha_lux else None
             tiles = [
                 tile(e, self._today())
                 for e in entities
@@ -433,6 +444,7 @@ class HomeAssistant:
             present=present(sensors, self._now()),
             alerts=alerts(warnings, self._now()),
             shopping=bool(settings.ha_shopping),
+            lux=_lux(light["state"]) if light else None,
         )
 
     async def media(

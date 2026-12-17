@@ -102,3 +102,89 @@ async def sync(store: RecipeStore, base: str, token: str, client: httpx.AsyncCli
             store.delete(recipe_id)
             report.removed.append(recipe.title)
     return report
+
+
+# ---------------------------------------------------------------- people in the kitchen
+# Each Mealie user is a profile on the cooker. Mealie lets only the user themself read or change
+# their favourites, so a profile needs that user's own token for them; "cooked" is written by the
+# admin token in the user's name (the timeline takes a userId).
+
+
+def _slug(recipe: Recipe) -> str:
+    return (recipe.source.origin or "").rstrip("/").rsplit("/r/", 1)[-1]
+
+
+async def profiles(
+    base: str, token: str, tokens: dict[str, str], client: httpx.AsyncClient
+) -> list[dict[str, Any]]:
+    """The household's users, each with the ids of their favourite recipes (None: no token)."""
+    users = await client.get(
+        f"{base}/api/admin/users",
+        params={"perPage": -1},
+        headers={"Authorization": f"Bearer {token}"},
+    )
+    users.raise_for_status()
+    me = await client.get(f"{base}/api/users/self", headers={"Authorization": f"Bearer {token}"})
+    own = me.json().get("username") if me.status_code == 200 else None
+    out = []
+    for user in users.json()["items"]:
+        name = user["username"]
+        key = token if name == own else tokens.get(name)
+        favourites: list[str] | None = None
+        if key:
+            found = await client.get(
+                f"{base}/api/users/self/favorites", headers={"Authorization": f"Bearer {key}"}
+            )
+            if found.status_code == 200:
+                favourites = [r["recipeId"] for r in found.json()["ratings"] if r.get("isFavorite")]
+        out.append(
+            {
+                "id": user["id"],
+                "name": user.get("fullName") or name,
+                "user": name,
+                "favorites": favourites,
+                "key": key,  # stays in the core
+            }
+        )
+    return out
+
+
+async def set_favorite(
+    base: str, key: str, user_id: str, recipe: Recipe, on: bool, client: httpx.AsyncClient
+) -> None:
+    url = f"{base}/api/users/{user_id}/favorites/{_slug(recipe)}"
+    headers = {"Authorization": f"Bearer {key}"}
+    response = await (
+        client.post(url, headers=headers) if on else client.delete(url, headers=headers)
+    )
+    response.raise_for_status()
+
+
+async def cooked(
+    base: str,
+    token: str,
+    user_id: str | None,
+    recipe: Recipe,
+    when: datetime,
+    client: httpx.AsyncClient,
+) -> None:
+    """Notes in Mealie that the recipe was cooked: a timeline entry and "last made"."""
+    headers = {"Authorization": f"Bearer {token}"}
+    event = await client.post(
+        f"{base}/api/recipes/timeline/events",
+        headers=headers,
+        json={
+            "recipeId": str(recipe.id),
+            "userId": user_id,
+            "subject": "Mit Bimbi gekocht",
+            "eventType": "info",
+            "timestamp": when.isoformat(),
+        },
+    )
+    event.raise_for_status()
+    made = await client.patch(
+        f"{base}/api/recipes/{_slug(recipe)}/last-made",
+        headers=headers,
+        json={"timestamp": when.isoformat()},
+    )
+    made.raise_for_status()
