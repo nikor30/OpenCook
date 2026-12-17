@@ -309,7 +309,7 @@ PYTHONPATH=core python tools/android_vectors.py   # Testvektoren für den Kotlin
   (`GET /api/profiles`), gewählt im Rezept-Sheet (Prefs `profile`), Favoriten zuerst + ★. Mealie v3.33 lässt Favoriten nur den
   Nutzer selbst lesen/setzen (Admin-Token → 403 „Use the Admin API“) → pro Person eigenes Token in `OC_MEALIE_TOKENS`
   (`user=token,…`, nur ENV; `mealie_*` wird nie mehr in config.json geschrieben). „Gekocht“ am Ende des geführten Kochens:
-  `POST /api/profiles/{user}/cooked/{id}` → Timeline-Eintrag mit `userId` (Admin-Token darf das) + `last-made`.
+  `POST /api/profiles/{user}/cooked/{id}` → Timeline-Eintrag + `last-made` mit dem Token der Person (Mealie ignoriert `userId`, Autor = Token-Besitzer). Tokens „OpenCook Bimbi“ für silvie/niki/adrian am 17.12. angelegt, nur in CT 121 `.env` (nicht im Tresor). `OC_HA_LUX=sensor.sunrain_illuminance_average_20min`.
   Geführtes Kochen: 1–4 Personen (`Guide.parse(view, people)`, Gramm in Zutaten UND Schritttext skaliert, Zeiten bleiben),
   Topf max. `POT_MAX_G` = 2200 g (Xiaomi-Angabe 2,2 l, Max-Markierung am Gerät ungeprüft); Wiegen mit Toleranz `fits()`
   (±5 %, mind. 2 g; zu viel = rot), „Auf 0 stellen“ beim Wiegen. Fester Nullpunkt im Treiber: `Cooker.zeroG` addiert bei

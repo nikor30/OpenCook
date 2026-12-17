@@ -119,6 +119,8 @@ def household(calls: list[tuple[str, str, Any]]) -> httpx.MockTransport:
         token = request.headers["authorization"].removeprefix("Bearer ")
         body = request.content and json.loads(request.content)
         calls.append((request.method, request.url.path, body or token))
+        if request.url.path == "/api/recipes/timeline/events":
+            assert token == "silvie-key"  # noqa: S105 – Mealie takes the author from the token
         if request.url.path == "/api/admin/users":
             return httpx.Response(200, json={"items": USERS})
         if request.url.path == "/api/users/self":
@@ -176,8 +178,8 @@ def test_a_favourite_is_set_with_the_users_own_token() -> None:
 
 def test_cooked_goes_to_the_timeline_in_the_users_name() -> None:
     calls: list[tuple[str, str, Any]] = []
-    assert kitchen(calls).post(f"/api/profiles/niki/cooked/{SOUP['id']}").status_code == 204
+    assert kitchen(calls).post(f"/api/profiles/silvie/cooked/{SOUP['id']}").status_code == 204
     event = next(c[2] for c in calls if c[1] == "/api/recipes/timeline/events")
-    assert event["userId"] == "u-niki"
+    assert event["userId"] == "u-silvie"
     assert event["recipeId"] == SOUP["id"]
     assert any(c[:2] == ("PATCH", "/api/recipes/suppe/last-made") for c in calls)

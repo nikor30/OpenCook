@@ -87,8 +87,10 @@ def make_router(
         async with httpx.AsyncClient(timeout=15, transport=transport) as client:
             person = one(await everyone(s, client), user)
             try:
+                # Mealie writes the token's owner into the timeline, whatever userId says.
+                key = person["key"] or s.mealie_token
                 await mealie.cooked(
-                    s.mealie_url, s.mealie_token, person["id"], found, datetime.now(UTC), client
+                    s.mealie_url, key, person["id"], found, datetime.now(UTC), client
                 )
             except httpx.HTTPError as e:
                 raise HTTPException(502, f"Mealie: {e}") from e

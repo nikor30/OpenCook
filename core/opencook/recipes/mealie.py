@@ -106,8 +106,8 @@ async def sync(store: RecipeStore, base: str, token: str, client: httpx.AsyncCli
 
 # ---------------------------------------------------------------- people in the kitchen
 # Each Mealie user is a profile on the cooker. Mealie lets only the user themself read or change
-# their favourites, so a profile needs that user's own token for them; "cooked" is written by the
-# admin token in the user's name (the timeline takes a userId).
+# their favourites, so a profile needs that user's own token for them. "Cooked" also uses it: Mealie
+# writes the token's owner into the timeline and ignores the userId sent along.
 
 
 def _slug(recipe: Recipe) -> str:
