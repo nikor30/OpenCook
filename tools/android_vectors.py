@@ -43,13 +43,15 @@ JOBS: list[dict[str, Any]] = [
     {"duration_s": 7620, "temp_c": 80, "speed_level": 20},  # 127 min: last value without hour flag
     {"duration_s": 7680, "temp_c": 85, "speed_level": 6},  # 128 min: hour flag
     {"duration_s": 14400, "temp_c": 150},
+    {"duration_s": 18000, "temp_c": 90, "speed_level": 2},  # 300 min: `& 0x80` lost the hour flag
+    {"duration_s": 86400, "temp_c": 70},
     {"duration_s": 60, "temp_c": 0, "speed_level": 0},  # nothing chosen
     {"duration_s": 60, "temp_c": 30},  # too cold to be a target
     {"duration_s": 60, "temp_c": 151},
     {"duration_s": 60, "temp_c": 85, "speed_level": 7},  # too fast when hot
     {"duration_s": 60, "speed_level": 21},
     {"duration_s": 0, "speed_level": 2},
-    {"duration_s": 14401, "speed_level": 2},
+    {"duration_s": 86401, "speed_level": 2},
     {"duration_s": 60, "temp_c": 100, "reverse": True},
     {"mode": "keep_warm", "duration_s": 1800, "temp_c": 70},
     {"mode": "keep_warm", "duration_s": 1800},

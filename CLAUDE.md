@@ -333,3 +333,9 @@ PYTHONPATH=core python tools/android_vectors.py   # Testvektoren für den Kotlin
   PIN (Prefs `kid_lock/kids/kid_pin`), gilt für Start, Eier, geführte Schritte, Bestätigen von HA-Anfragen und Hochdrehen.
   Unverträglichkeiten pro Person (Prefs `avoid_<user>`) → Warnung auf Rezeptseite und Übersicht. Suche + Kategorie-Chips
   im Rezept-Sheet.
+- 2026-12-17 spät: **Heizen bis 24 h** (`MAX_DURATION_S`, Core-Modelle, ORF-Schema). Fehler gefunden: die Dauer-Kodierung prüfte
+  `min & 0x80` statt `≥ 128` → 256–383 min (z. B. 5 h) wurden als 0–127 min geschickt; in Kotlin und Python behoben, Vektoren
+  5 h/24 h. **Waage als Wächter** (`Cooker.watch`, Nutzerregel): Heizen über 4 h (`LONG_RUN_S`) startet nur mit eingemessener
+  Waage (`emptyG` = Topf + Deckel aus der Einmessung) und ≥ 200 g Inhalt; fällt der Inhalt 30 s lang unter 40 % des Starts, stoppt
+  der Treiber lange Läufe selbst, kurze melden nur (`onDry` → `Panel.dry`: Ton, Hinweis, Handy). Joghurt jetzt 8 h. Simulator nimmt
+  `weight <g>` auf stdin. Stundenflag-Dauern > 128 min sind am echten MCU noch NICHT beobachtet.

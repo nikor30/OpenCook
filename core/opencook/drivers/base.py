@@ -35,7 +35,7 @@ class Job(BaseModel):
 
     # keep_warm and knead are the stock app's programmes (docs/protocol/c3os-serial-ttyS2.md).
     mode: Literal["manual", "keep_warm", "knead"] = "manual"
-    duration_s: int = Field(gt=0, le=4 * 3600)
+    duration_s: int = Field(gt=0, le=24 * 3600)
     temp_c: int | None = Field(default=None, ge=0, le=150)
     speed_level: int | None = Field(default=None, ge=0, le=20)
     reverse: bool = False
@@ -45,7 +45,7 @@ class Job(BaseModel):
 class RunChange(BaseModel):
     """Changes to the running job; missing fields stay as they are."""
 
-    duration_s: int | None = Field(default=None, gt=0, le=4 * 3600)
+    duration_s: int | None = Field(default=None, gt=0, le=24 * 3600)
     temp_c: int | None = Field(default=None, ge=0, le=150)
     speed_level: int | None = Field(default=None, ge=0, le=20)
     reverse: bool | None = None

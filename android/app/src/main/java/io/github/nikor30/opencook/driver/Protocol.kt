@@ -32,7 +32,8 @@ const val MAX_TEMP_C = 150
 const val HOT_TEMP_C = 80
 const val MAX_SPEED_WHEN_HOT = 6 // in our levels; the cooker shows 3,0
 const val SPEED_LEVELS = 20 // half steps of the cooker's 0,5–10
-const val MAX_DURATION_S = 4 * 3600
+const val MAX_DURATION_S = 24 * 3600
+const val LONG_RUN_S = 4 * 3600 // heated runs beyond this need the calibrated scale as a watch, see Cooker
 const val KEEP_WARM_MIN_C = 60
 const val KEEP_WARM_MAX_C = 80
 const val MAX_NAME = 80
@@ -155,7 +156,7 @@ data class Change(
     val reverse: Boolean? = null,
 ) {
     fun validate() {
-        if (durationS != null && durationS !in 1..MAX_DURATION_S) throw ControlError("Dauer 1 s bis 4 h.")
+        if (durationS != null && durationS !in 1..MAX_DURATION_S) throw ControlError("Dauer 1 s bis 24 h.")
         if (tempC != null && tempC !in 0..MAX_TEMP_C) throw ControlError("Temperatur 0–$MAX_TEMP_C °C.")
         if (speedLevel != null && speedLevel !in 0..SPEED_LEVELS) throw ControlError("Stufe 0–10.")
     }
@@ -192,7 +193,8 @@ fun checkClamps(tempC: Int?, speedLevel: Int?) {
 // The stock app's coding: minutes:seconds, or hours:minutes with bit 7 set from 128 min on.
 private fun duration(seconds: Int): ByteArray {
     val minutes = seconds / 60
-    return if (minutes and 0x80 != 0) {
+    // Beyond 127 min the first byte carries hours (bit 7 set); `minutes and 0x80` missed 256–383 min.
+    return if (minutes >= 0x80) {
         byteArrayOf(((minutes / 60) or 0x80).toByte(), (minutes % 60).toByte())
     } else {
         byteArrayOf(minutes.toByte(), (seconds % 60).toByte())
@@ -238,7 +240,7 @@ private fun profile(
 
 /** The START payload for a job. Throws [ControlError] when the job breaks a limit. */
 fun buildProfile(job: Job): ByteArray {
-    if (job.durationS !in 1..MAX_DURATION_S) throw ControlError("Dauer 1 s bis 4 h.")
+    if (job.durationS !in 1..MAX_DURATION_S) throw ControlError("Dauer 1 s bis 24 h.")
     if (job.tempC != null && job.tempC !in 0..MAX_TEMP_C) throw ControlError("Temperatur höchstens $MAX_TEMP_C °C.")
     if (job.speedLevel != null && job.speedLevel !in 0..SPEED_LEVELS) throw ControlError("Stufe höchstens 10.")
     if ((job.name?.length ?: 0) > MAX_NAME) throw ControlError("Name zu lang.")

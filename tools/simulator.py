@@ -4,7 +4,7 @@
     python tools/simulator.py [--weight 253]
 
 Prints `port <n>` and then one line `<method hex> <data hex>` per command it receives (status
-polls excluded). Runs until stdin closes or it is killed.
+polls excluded). Reads `weight <g>` lines from stdin (tests: the pot boils down). Runs until killed.
 """
 
 from __future__ import annotations
@@ -12,6 +12,7 @@ from __future__ import annotations
 import argparse
 import math
 import sys
+import threading
 import time
 
 from opencook.drivers.c3os_serial.simulator import C3osSimulator
@@ -29,6 +30,13 @@ def main() -> None:
             sim._tick = lambda dt: tick(dt * args.fast)  # type: ignore[method-assign]
         sim.set_weight(args.weight)
         print(f"port {sim.port}", flush=True)
+
+        def commands_from_stdin() -> None:
+            for line in sys.stdin:
+                if line.startswith("weight "):
+                    sim.set_weight(int(line.split()[1]))
+
+        threading.Thread(target=commands_from_stdin, daemon=True).start()
         seen = 0
         while True:
             for method, data in sim.commands[seen:]:

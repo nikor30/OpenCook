@@ -44,7 +44,7 @@ enum class Phase { OFFLINE, IDLE, LOCKING, RUNNING, PAUSED, DONE, ERROR }
  * Presence (hard rule) is the caller's business, see [Control]. The device limits are enforced
  * here again, whatever the caller sends.
  */
-class Cooker(private val open: () -> Link, private val pollMs: Long = 200) {
+class Cooker(private val open: () -> Link, private val pollMs: Long = 200, private val dryHoldMs: Long = DRY_HOLD_MS) {
     private val io = Executors.newSingleThreadScheduledExecutor { Thread(it, "serial").apply { isDaemon = true } }
     private var link: Link? = null
     private var last: Status? = null
@@ -69,6 +69,15 @@ class Cooker(private val open: () -> Link, private val pollMs: Long = 200) {
     @Volatile var zeroG = 0
     var onZero: (Int) -> Unit = {}
     val plateG get() = state.weightG + zeroG // on the plate, counted from the fixed zero
+
+    // The scale watches heated runs: pot + lid from the calibration, so plateG − emptyG is the food.
+    // Runs over LONG_RUN_S only start with it and stop when the pot boils down (user rule 17.12.).
+    @Volatile var emptyG: Int? = null
+    var onDry: (stopped: Boolean, leftG: Int, fillG: Int) -> Unit = { _, _, _ -> }
+    private var fillG = 0 // food at the start of the heated run, 0 = not watched
+    private var lowSince = 0L
+    private var dryTold = false
+    val contentsG get() = emptyG?.let { plateG - it }
 
     fun start() {
         io.execute(::loop)
@@ -122,6 +131,39 @@ class Cooker(private val open: () -> Link, private val pollMs: Long = 200) {
             if (before.reachable && enabled && now() - lastGood < OFFLINE_AFTER_MS) before else CookerState()
         }
         if (state != before) onChange()
+        watch()
+    }
+
+    private fun watch() {
+        val job = state.job
+        val left = contentsG
+        if (fillG <= 0 || job == null || runTemp == null || left == null || state.phase != Phase.RUNNING || left >= fillG * DRY_SHARE) {
+            lowSince = 0
+            return
+        }
+        if (lowSince == 0L) lowSince = now()
+        if (now() - lowSince < dryHoldMs || dryTold) return // the motor shakes the scale: only a lasting drop counts
+        dryTold = true
+        val stop = job.durationS > LONG_RUN_S
+        if (stop) {
+            runCatching { send("Stopp", Method.STOP) } // on the serial thread already: no call()
+            setJob(null)
+            quietUntil = 0
+        }
+        onDry(stop, left, fillG)
+    }
+
+    /** Heat beyond LONG_RUN_S only with a calibrated scale and something in the pot to watch. */
+    private fun watchFrom(durationS: Int, heated: Boolean) {
+        val left = contentsG
+        if (heated && durationS > LONG_RUN_S) {
+            if (left == null) throw ControlError("Heizen über 4 h nur mit eingemessener Waage (Einstellungen → Anzeige).")
+            if (left < MIN_FILL_G) throw ControlError("Für Heizen über 4 h zeigt die Waage zu wenig im Topf ($left g). Topf und Deckel drauf? Sonst Waage neu einmessen.")
+        }
+        if (heated && (fillG <= 0 || left != null && left > fillG)) fillG = left?.takeIf { it >= MIN_WATCH_G } ?: 0
+        if (!heated) fillG = 0
+        lowSince = 0
+        dryTold = false
     }
 
     private fun read(): CookerState {
@@ -208,8 +250,10 @@ class Cooker(private val open: () -> Link, private val pollMs: Long = 200) {
             } else if (s.status != Code.STANDBY) {
                 throw ControlError("Das Gerät läuft bereits.")
             }
-            send("Start", Method.START, profile)
             val set = job.tempC?.takeIf { it > 0 }
+            fillG = 0
+            watchFrom(job.durationS, job.mode != "knead" && (set != null || job.mode == "keep_warm"))
+            send("Start", Method.START, profile)
             when (job.mode) {
                 "knead" -> {
                     runTemp = null
@@ -271,6 +315,8 @@ class Cooker(private val open: () -> Link, private val pollMs: Long = 200) {
         call {
             var job = state.job ?: throw ControlError("Es läuft kein von OpenCook gestarteter Lauf.")
             checkInsert(job.mode, change.speedLevel)
+            val heatAfter = if (change.tempC != null) change.tempC > 0 else runTemp != null
+            if (change.durationS != null || change.tempC != null) watchFrom(change.durationS ?: job.durationS, heatAfter)
             if (job.mode != "manual" && job.mode !in INSERT_MAX_SPEED && (change.durationS == null || change.tempC != null || change.speedLevel != null || change.reverse != null)) {
                 throw ControlError("In diesem Programm lässt sich nur die Dauer ändern.")
             }
@@ -305,6 +351,10 @@ class Cooker(private val open: () -> Link, private val pollMs: Long = 200) {
         private const val OFFLINE_AFTER_MS = 3000L
         const val SILENCE_GRACE_MS = 15_000L // lid lock: silent for up to ~10 s after START / PROCEED
         private const val STOP_RETRY_MS = 12_000L
+        const val DRY_SHARE = 0.4 // less than 40 % of the food left: boiled down
+        const val DRY_HOLD_MS = 30_000L
+        const val MIN_FILL_G = 200 // long heated runs need at least this much in the pot
+        private const val MIN_WATCH_G = 100
         private val RUNNING = setOf(Code.COOKING, Code.KEEP_WARM, Code.PAUSED, Code.LOCKING)
     }
 }

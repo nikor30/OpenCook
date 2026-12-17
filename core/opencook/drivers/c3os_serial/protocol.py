@@ -190,7 +190,7 @@ def parse_status(data: bytes) -> DeviceStatus:
 def _encode_duration(seconds: int) -> tuple[int, int]:
     """h:m/m:s-Kodierung der App (Bit7 des ersten Bytes = Stundenflag)."""
     total_min = seconds // 60
-    if total_min & 0x80:
+    if total_min >= 0x80:  # nicht `& 0x80`: das verfehlt 256–383 min
         return ((total_min // 60) | 0x80, total_min - (total_min // 60) * 60)
     return (total_min, seconds % 60)
 

@@ -201,7 +201,8 @@ val LocalLayer = staticCompositionLocalOf { "home" }
 /** False while the home screen is fully covered by a sheet: nothing on it needs to move then. */
 val LocalLive = compositionLocalOf { true }
 
-fun clock(seconds: Int) = "%d:%02d".format(seconds / 60, seconds % 60)
+fun clock(seconds: Int) = if (seconds < 3600) "%d:%02d".format(seconds / 60, seconds % 60)
+else "%d:%02d:%02d".format(seconds / 3600, seconds / 60 % 60, seconds % 60)
 fun level(l: Int) = if (l == 0) "aus" else "%.1f".format(Locale.GERMANY, l / 2f)
 fun degrees(t: Int) = if (t == 0) "aus" else "$t°"
 fun number(n: Int) = "%,d".format(Locale.GERMANY, n)

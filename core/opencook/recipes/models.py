@@ -42,7 +42,7 @@ class Speed(OrfModel):
 
 class MachineParams(OrfModel):
     temp_c: int | None = Field(default=None, ge=0, le=250, description="None: no heating")
-    duration_s: int = Field(ge=1, le=14400)
+    duration_s: int = Field(ge=1, le=24 * 3600)
     speed: Speed | None = None
     accessory: Literal["none", "whisk", "steamer", "basket"] = "none"
 

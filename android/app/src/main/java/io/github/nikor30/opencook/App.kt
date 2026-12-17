@@ -37,11 +37,13 @@ class App : Application() {
         cooker = Cooker({ Link.open(link) })
         cooker.zeroG = prefs.getInt("zero", 0)
         cooker.onZero = { prefs.edit().putInt("zero", it).apply() }
+        if (prefs.contains("pot_g")) cooker.emptyG = prefs.getInt("pot_g", 0) + prefs.getInt("lid_g", 0)
         control = Control(cooker)
         hub = Hub { core }
         radio = Radio(this)
         panel = Panel(this)
         cooker.onChange = { main.post(panel::sync) }
+        cooker.onDry = { stopped, left, fill -> main.post { panel.dry(stopped, left, fill) } }
         control.onChange = { main.post(panel::sync) }
         cooker.start()
         api = Api(PORT, control, radio).also { runCatching { it.start(5000, true) } }

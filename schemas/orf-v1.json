@@ -69,7 +69,7 @@
           "title": "Temp C"
         },
         "duration_s": {
-          "maximum": 14400,
+          "maximum": 86400,
           "minimum": 1,
           "title": "Duration S",
           "type": "integer"

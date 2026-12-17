@@ -44,7 +44,7 @@ import kotlin.math.abs
 import kotlin.math.roundToInt
 
 // The values the dial steps through.
-val TIMES = (5..60 step 5) + (90..600 step 30) + (660..3600 step 60) + (3900..5400 step 300)
+val TIMES = (5..60 step 5) + (90..600 step 30) + (660..3600 step 60) + (3900..5400 step 300) + (6000..14400 step 600) + (16200..86400 step 1800)
 val TEMPS = listOf(0) + (35..150 step 5)
 private val WARM = (KEEP_WARM_MIN_C..KEEP_WARM_MAX_C step 5).toList()
 private val SPEEDS = (0..SPEED_LEVELS).toList()
@@ -759,6 +759,17 @@ class Panel(private val app: App) {
         net.execute { runCatching { app.hub.notify(who, message) } }
     }
 
+    /** The driver's scale watch: the pot boiled down to under 40 % ([stopped]: a long run, it switched off). */
+    fun dry(stopped: Boolean, leftG: Int, fillG: Int) {
+        if (!stopped && waterWarned) return // the guided watch said it already
+        waterWarned = true
+        app.attention(ToneGenerator.TONE_CDMA_ALERT_CALL_GUARD, 600, loud = true)
+        val title = if (stopped) "Heizen gestoppt" else "Wasser fast verkocht"
+        val text = "Noch etwa ${number(leftG)} g von ${number(fillG)} g im Topf."
+        app.control.show(title, text + if (stopped) " Bimbi hat den langen Lauf beendet." else "", 120)
+        tell("$title – noch etwa $leftG g von $fillG g im Topf")
+    }
+
     // ---------- guided cooking: the recipe screen by screen, the cooker runs each step ----------
 
     var guide by mutableStateOf<Guide?>(null)
@@ -835,6 +846,7 @@ class Panel(private val app: App) {
                 calStep += 1
                 if (calStep == 4) {
                     app.prefs.edit().putInt("pot_g", calParts[0]).putInt("lid_g", calParts[1]).putInt("cup_g", calParts[2]).apply()
+                    app.cooker.emptyG = calParts[0] + calParts[1]
                     app.cooker.fast = false
                 }
             }

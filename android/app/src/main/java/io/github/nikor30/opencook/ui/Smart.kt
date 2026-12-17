@@ -125,12 +125,12 @@ val PROGRAMS = listOf(
     Program("Teig gehen lassen", "45 Min. bei 35 °C", "timer") { _ ->
         recipe("rise", "Teig gehen lassen", null, emptyList(), listOf(run("Teig in den Topf geben, im geschlossenen Topf 45 Min./35°C gehen lassen.", 2700, 35, null)))
     },
-    Program("Joghurt", "4 Std. bei 42 °C", "thermo") { _ ->
+    Program("Joghurt", "8 Std. bei 42 °C", "thermo") { _ ->
         recipe(
             "yogurt", "Joghurt", null, listOf(g("H-Milch", 1000), g("Naturjoghurt", 150)),
             listOf(
                 run("Milch und Naturjoghurt einfüllen, 3 Min./42°C/Stufe 2 verrühren.", 180, 42, 2),
-                run("Deckel zu lassen, 4 Std./42°C fermentieren lassen (ohne Rühren).", 4 * 3600, 42, null),
+                run("Deckel zu lassen, 8 Std./42°C fermentieren lassen (ohne Rühren).", 8 * 3600, 42, null),
                 hand("In Gläser füllen und mindestens 4 Std. kalt stellen."),
             ),
         )

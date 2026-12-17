@@ -123,6 +123,15 @@ def test_duration_codec_roundtrips_under_128_minutes(seconds: int) -> None:
     assert profile.get_phase_duration(0) == seconds
 
 
+@pytest.mark.parametrize("hours", [3, 4, 5, 6, 8, 12, 24])
+def test_duration_codec_keeps_whole_hours(hours: int) -> None:
+    b0, _ = _encode_duration(hours * 3600)  # 256–383 min verlor mit `& 0x80` das Stundenflag
+    assert b0 == hours | 0x80
+    profile = CookProfile.default()
+    profile.set_phase_duration(0, hours * 3600)
+    assert profile.get_phase_duration(0) == hours * 3600
+
+
 def test_build_manual_profile_sets_phase0_and_total() -> None:
     blob = build_manual_profile(duration_s=300, temp_c=90, speed_level=3)
     assert len(blob) == 210

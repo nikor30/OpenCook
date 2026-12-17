@@ -45,7 +45,7 @@ class CookerTest {
         val out = simulator.inputStream.bufferedReader()
         val port = out.readLine().removePrefix("port ").toInt()
         thread(isDaemon = true) { out.forEachLine { commands += it } }
-        cooker = Cooker({ Link.open("tcp:127.0.0.1:$port") }, pollMs = 40)
+        cooker = Cooker({ Link.open("tcp:127.0.0.1:$port") }, pollMs = 40, dryHoldMs = 300)
         control = Control(cooker)
         cooker.start()
         await("simulator reachable") { cooker.state.reachable }
@@ -135,6 +135,50 @@ class CookerTest {
         control.stop() // from anywhere, and it withdraws what was waiting
         assertNull(control.pending)
         await("idle") { cooker.state.phase == Phase.IDLE }
+    }
+
+    private fun weigh(grams: Int) {
+        simulator.outputStream.apply { write("weight $grams\n".toByteArray()); flush() }
+        await("scale shows $grams g") { cooker.state.weightG == grams }
+    }
+
+    @Test fun longHeatOnlyWithTheScaleAsAWatch() {
+        val long = Job(durationS = 5 * 3600, tempC = 90, speedLevel = 2)
+        assertThrows(ControlError::class.java) { cooker.start(long) } // not calibrated
+        cooker.tare(empty = true)
+        cooker.emptyG = 0 // shortcut: pot and lid weigh nothing here
+        weigh(150)
+        assertThrows(ControlError::class.java) { cooker.start(long) } // too little to watch
+        assertTrue(sent("80").isEmpty())
+
+        val dried = Collections.synchronizedList(mutableListOf<Triple<Boolean, Int, Int>>())
+        cooker.onDry = { stop, left, fill -> dried += Triple(stop, left, fill) }
+        weigh(1000)
+        cooker.start(long)
+        await("running") { cooker.state.phase == Phase.RUNNING }
+        weigh(500) // half gone: still fine
+        Thread.sleep(500)
+        assertTrue(dried.isEmpty())
+        weigh(300) // under 40 %, and it lasts: off
+        await("stopped by the watch") { cooker.job == null && sent("82").isNotEmpty() }
+        assertEquals(listOf(Triple(true, 300, 1000)), dried.toList())
+    }
+
+    @Test fun shortHeatIsOnlyReported() {
+        cooker.tare(empty = true)
+        cooker.emptyG = 0
+        weigh(1000)
+        val dried = Collections.synchronizedList(mutableListOf<Boolean>())
+        cooker.onDry = { stop, _, _ -> dried += stop }
+        cooker.start(Job(durationS = 3600, tempC = 100, speedLevel = 2))
+        await("running") { cooker.state.phase == Phase.RUNNING }
+        weigh(150)
+        await("reported") { dried.isNotEmpty() }
+        Thread.sleep(300)
+        assertEquals(listOf(false), dried.toList())
+        assertNotNull(cooker.job)
+        assertThrows(ControlError::class.java) { cooker.adjust(Change(durationS = 6 * 3600)) } // 150 g: too little for a long run
+        cooker.stop()
     }
 
     @Test fun aFinishedRunIsAcknowledgedByTheNextStart() {
