@@ -9,6 +9,7 @@ import androidx.compose.runtime.derivedStateOf
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableIntStateOf
 import androidx.compose.runtime.mutableLongStateOf
+import androidx.compose.runtime.mutableStateListOf
 import androidx.compose.runtime.mutableStateMapOf
 import androidx.compose.runtime.mutableStateOf
 import io.github.nikor30.opencook.RecipeDetail
@@ -17,6 +18,8 @@ import androidx.compose.runtime.setValue
 import androidx.compose.ui.graphics.ImageBitmap
 import androidx.compose.ui.graphics.asImageBitmap
 import io.github.nikor30.opencook.App
+import io.github.nikor30.opencook.Guide
+import io.github.nikor30.opencook.Stage
 import io.github.nikor30.opencook.HomeData
 import io.github.nikor30.opencook.RecipeStep
 import io.github.nikor30.opencook.Tile
@@ -78,6 +81,10 @@ private const val EGG_SPEED = 2 // level 1: the water moves, the basket stays ca
 private const val DOOR_SHOWN_MS = 90_000
 const val RADIO_ALONE_MS = 45 * 60_000L // the radio goes off when nobody has been in the kitchen this long
 const val REST_AFTER_MS = 120_000 // as the kitchen tablet: two minutes without anyoneL
+const val HOT_WARN_C = 75 // the user's choice: below this a pot is not worth a warning
+private const val AUTO_MS = 5000L // a run that follows on its own starts after this
+private const val PRESENT_MS = 120_000L // a touch counts as someone in the kitchen for this long
+private const val LID_JUMP_G = 30 // the weight moves this much within two seconds: the lid is open
 
 /** Something the knob can land on. */
 class Spot(val layer: String, val click: () -> Unit) {
@@ -297,12 +304,12 @@ class Panel(private val app: App) {
             }
             main.post {
                 busy = false
-                done()
                 if (problem != null) {
                     error = problem
                     main.removeCallbacks(clearError)
                     main.postDelayed(clearError, 6000)
                 }
+                done()
                 sync()
             }
         }
@@ -534,17 +541,172 @@ class Panel(private val app: App) {
         }
     }
 
+    /** Opens the guided cooking of the recipe on the screen; nothing runs before a tap on "Los geht's". */
     fun cookRecipe() {
         val id = recipe?.card?.id ?: return
         net.execute {
-            val started = runCatching { app.hub.cook(id) }
+            val found = runCatching { app.hub.guide(id) }
             main.post {
-                recipeProblem = started.exceptionOrNull()?.message
-                if (started.isSuccess) {
-                    open(null) // the home screen now shows the first step
-                    refresh()
+                recipeProblem = found.exceptionOrNull()?.message
+                found.onSuccess {
+                    guide = it
+                    aborting = false
+                    enter(-1)
+                    open(null)
                 }
             }
+        }
+    }
+
+    // ---------- guided cooking: the recipe screen by screen, the cooker runs each step ----------
+
+    var guide by mutableStateOf<Guide?>(null)
+        private set
+    var at by mutableIntStateOf(-1) // -1: the overview; past the last stage: finished
+        private set
+
+    /** ready: waits for a hand · running · auto: starts on its own in a moment · waiting: would, but nobody is there · stopped: on the device */
+    var stagePhase by mutableStateOf("ready")
+        private set
+    val itemsIn = mutableStateListOf<Int>() // what of this stage is in the pot
+    var weighing by mutableIntStateOf(-1) // the item the scale counts for; zeroed when it came up
+        private set
+    var aborting by mutableStateOf(false)
+    var autoAt by mutableLongStateOf(0L)
+        private set
+    var lidOpen by mutableStateOf(false)
+        private set
+    private var lidUntil = 0L
+    private val weights = ArrayDeque<Int>()
+    private var remindAt = 0L
+    private var lastTouch = 0L
+
+    val stage: Stage? get() = guide?.stages?.getOrNull(at)
+
+    // The user's rule: a run follows on its own only when someone is surely in the kitchen.
+    private val presentNow get() = home?.present == true || System.currentTimeMillis() - lastTouch < PRESENT_MS
+
+    private fun enter(i: Int) {
+        at = i
+        itemsIn.clear()
+        weighing = -1
+        lidOpen = false
+        stagePhase = "ready"
+        app.cooker.fast = guide != null // the scale is watched
+        val s = stage ?: return
+        nextWeighed()
+        if (s.auto) {
+            if (presentNow) {
+                countdown()
+            } else {
+                stagePhase = "waiting"
+                remindAt = System.currentTimeMillis() + 60_000
+                app.attention()
+            }
+        }
+    }
+
+    private fun countdown() {
+        stagePhase = "auto"
+        autoAt = System.currentTimeMillis() + AUTO_MS
+        app.attention(ToneGenerator.TONE_PROP_ACK)
+    }
+
+    private fun nextWeighed() {
+        val items = stage?.items ?: return
+        weighing = items.indices.firstOrNull { items[it].grams != null && it !in itemsIn } ?: -1
+        if (weighing >= 0) act("tare for ${items[weighing].name}", always = true) { app.cooker.tare() }
+    }
+
+    fun guideBegin() = enter(0)
+
+    /** Tick off what is not weighed; a tap on the weighed one says it is in. */
+    fun toggleItem(i: Int) {
+        val item = stage?.items?.getOrNull(i) ?: return
+        if (item.grams != null) {
+            if (i == weighing) guideGo()
+            return
+        }
+        if (i in itemsIn) itemsIn.remove(i) else itemsIn.add(i)
+    }
+
+    /** The big button: the weighed item is in, or the stage starts, or the hand step is done. */
+    fun guideGo() {
+        val s = stage ?: return
+        when {
+            weighing >= 0 -> {
+                itemsIn += weighing
+                nextWeighed()
+            }
+            s.job == null -> enter(at + 1)
+            else -> runStage()
+        }
+    }
+
+    fun guideSkip() = enter(at + 1)
+
+    /** Stops the countdown of a run that would start on its own: it then waits for a tap. */
+    fun holdAuto() {
+        stagePhase = "ready"
+    }
+
+    fun guideBack() {
+        if (stagePhase == "running") return
+        enter(maxOf(-1, at - 1))
+    }
+
+    private fun runStage() {
+        val job = stage?.job ?: return
+        if (busy) return
+        stagePhase = "running"
+        weights.clear()
+        act("guide: ${job.name}", done = { if (error.isNotEmpty() && stagePhase == "running") stagePhase = "ready" }) { app.cooker.start(job) }
+    }
+
+    fun abortGuide() {
+        aborting = false
+        if (job != null) stop()
+        guide = null
+        app.cooker.fast = false
+    }
+
+    fun closeGuide() {
+        guide = null
+        app.cooker.fast = false
+    }
+
+    fun keepWarm() {
+        closeGuide()
+        cookOpen = true
+        act("keep warm") { app.cooker.start(Job("keep_warm", 1800, 70, name = "Warmhalten")) }
+    }
+
+    private fun guideTick() {
+        if (guide == null) return
+        val t = System.currentTimeMillis()
+        when (stagePhase) {
+            "auto" -> if (t >= autoAt) runStage()
+            "waiting" -> if (presentNow) {
+                countdown()
+            } else if (t >= remindAt) {
+                remindAt = t + 60_000
+                app.attention()
+            }
+            "running" -> {
+                weights.addLast(state.weightG)
+                if (weights.size > 3) weights.removeFirst()
+                // Stirring slowly leaves the weight alone; a jump while it is hot means a hand at the lid.
+                if (state.tempC >= HOT_WARN_C && state.motorRpm < 500 && weights.size == 3 && abs(weights.last() - weights.first()) > LID_JUMP_G) lidUntil = t + 8000
+            }
+        }
+        lidOpen = t < lidUntil
+    }
+
+    private fun guideSync(before: CookerState) {
+        if (guide == null || stagePhase != "running") return
+        when {
+            state.phase == Phase.DONE && before.phase != Phase.DONE -> enter(at + 1)
+            before.active && !state.active && state.phase != Phase.DONE -> stagePhase = "stopped"
         }
     }
 
@@ -703,6 +865,7 @@ class Panel(private val app: App) {
         }
         if (notice != null && notice?.id != shown?.id) app.attention(ToneGenerator.TONE_PROP_ACK)
         if (state.phase == Phase.DONE && before.phase != Phase.DONE) app.attention(ToneGenerator.TONE_PROP_PROMPT)
+        guideSync(before)
     }
 
     // ---------- resting while nobody is in the kitchen ----------
@@ -717,11 +880,12 @@ class Panel(private val app: App) {
     fun stir(): Boolean {
         lastSeen = System.currentTimeMillis()
         lastPresent = lastSeen
+        lastTouch = lastSeen
         return asleep.also { asleep = false }
     }
 
     private fun rest() {
-        val busy = (state.phase != Phase.IDLE && state.phase != Phase.OFFLINE) || timerEnd != null || alarm != null || doorOpen || pending != null || notice != null ||
+        val busy = (state.phase != Phase.IDLE && state.phase != Phase.OFFLINE) || guide != null || timerEnd != null || alarm != null || doorOpen || pending != null || notice != null ||
             home?.alerts?.isNotEmpty() == true // the fridge stands open: show it, the fridge itself beeps
         if (busy || home?.present != false) lastSeen = now
         if (home?.present != false) lastPresent = now // unknown counts as someone there
@@ -752,6 +916,7 @@ class Panel(private val app: App) {
         override fun run() {
             now = System.currentTimeMillis()
             sync()
+            guideTick()
             rest()
             if (ticks % 60 == 0) daylight()
             if (ticks++ % 2 == 0) refresh() // a ring at the door should not wait long
@@ -829,6 +994,7 @@ class Panel(private val app: App) {
             pending != null -> "confirm"
             alarm != null -> "alarm"
             doorOpen -> "door"
+            guide != null -> if (aborting) "guide-abort" else "guide"
             settingsOpen -> "settings"
             tool != null -> tool!!
             cookOpen -> "cook"
@@ -884,12 +1050,12 @@ class Panel(private val app: App) {
     }
 
     private companion object {
-        val ACTIONS = setOf("start", "pause", "resume", "stop", "ok", "timer-go", "eggs-go", "recipe-cook")
+        val ACTIONS = setOf("start", "pause", "resume", "stop", "ok", "timer-go", "eggs-go", "recipe-cook", "guide-go")
         val WRAP = setOf("cook", "timer", "music", "radio")
         val FIRST = mapOf(
             "confirm" to "no", "alarm" to "alarm-ok", "door" to "door-close", "settings" to "close-settings",
             "cook" to "time", "timer" to "timer-dial", "scale" to "scale-zero", "music" to "music-volume", "home" to "cook",
-            "recipes" to "recipe:0", "radio" to "radio-volume",
+            "recipes" to "recipe:0", "radio" to "radio-volume", "guide" to "guide-go", "guide-abort" to "guide-keep",
         )
     }
 }

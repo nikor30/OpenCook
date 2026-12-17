@@ -146,7 +146,7 @@ private object Glass {
 }
 
 /** Paints once into a picture that never changes again, so the graphics chip keeps it. */
-private fun painted(width: Int, height: Int, draw: DrawScope.() -> Unit): ImageBitmap {
+fun painted(width: Int, height: Int, draw: DrawScope.() -> Unit): ImageBitmap {
     val canvas = ImageBitmap(width, height)
     CanvasDrawScope().draw(Density(1f), LayoutDirection.Ltr, Canvas(canvas), Size(width.toFloat(), height.toFloat()), draw)
     return canvas.asAndroidBitmap().copy(android.graphics.Bitmap.Config.ARGB_8888, false).asImageBitmap()

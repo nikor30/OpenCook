@@ -1,0 +1,238 @@
+package io.github.nikor30.opencook
+
+import io.github.nikor30.opencook.driver.Job
+import io.github.nikor30.opencook.driver.SPEED_LEVELS
+import org.json.JSONArray
+import org.json.JSONObject
+import java.util.Locale
+
+/** Something to put in: weighed when [grams] is known, otherwise ticked off. [note]: "1 TL", "halbiert". */
+class Item(val name: String, val grams: Int?, val amount: String, val note: String)
+
+/**
+ * One screen of the guided cooking. With a [job] it ends in a run of the cooker; without one it
+ * is a hand step that ends with a tap.
+ */
+class Stage(
+    val title: String,
+    val text: String,
+    val items: List<Item>,
+    val job: Job?,
+    val optional: Boolean, // "nach Belieben": may be skipped
+    val auto: Boolean, // follows a run with nothing to do in between: may start on its own
+    val skippable: Boolean,
+    val puts: List<String>, // accessories that go on for this stage
+    val takes: List<String>, // accessories that come off
+    val inUse: List<String>, // what sits on the blades while it runs
+) {
+    var meanwhile: String? = null // "Währenddessen …": done by hand while this runs
+}
+
+/** A recipe made ready to be cooked step by step on this cooker. */
+class Guide(
+    val id: String,
+    val title: String,
+    val servings: Int?,
+    val minutes: Int,
+    val ingredients: List<Item>,
+    val stages: List<Stage>,
+    val finish: List<String>, // hand steps after the last run: shown on the last screen
+    val accessories: List<String>, // on the cooker, in the order they are needed
+    val extras: List<String>, // pan, sieve … that are needed besides
+) {
+    companion object {
+        private val GERMAN = Locale.GERMAN
+        private val OPTIONAL = Regex("nach Belieben|optional|wer mag", RegexOption.IGNORE_CASE)
+        private val SPATULA = Regex(",?\\s*(und\\s+)?mit dem Spatel nach unten schieben\\.?", RegexOption.IGNORE_CASE)
+        private val DECANT = Regex("\\s+und\\s+umfüllen(?=\\.|$)", RegexOption.IGNORE_CASE)
+        private val HANDS = Regex("zugeb|geben|einsetz|aufsetz|einhäng|abnehm|herausnehm|messbecher|spatel|einwieg|verteil|umfüll|einfüll", RegexOption.IGNORE_CASE)
+        private val GRAMS_BEFORE = Regex("(\\d+)\\s*(g|ml)\\s+(?:\\p{L}+\\s+)?$")
+        private val PAREN = Regex("\\(([^)]*)\\)")
+        private val STOP = setOf(
+            "frisch", "gewürfelt", "halbiert", "scheiben", "stücken", "stücke", "kalt", "warm", "nur", "die", "der", "das", "blätter",
+            "gehäufter", "gestrichene", "gestrichener", "packung", "würfel", "stängel", "mehligkochend", "festkochend", "grobe",
+            "für", "oder", "und", "pulver", "paste", "nach", "geschmack", "zum", "braten", "getrocknete", "getrocknet", "gehackt",
+        )
+        private val VERB_SKIP = setOf("stufe", "ohne", "messbecher", "kurz", "langsam", "linkslauf", "sanftrührstufe", "knetstufe", "varoma", "teig-modus", "und", "dabei", "lassen", "weiter", "hart", "weich", "fein", "grob", "glatt")
+
+        // On the cooker; the blades are always in.
+        private val TOOLS = listOf(
+            "Garkorb" to Regex("garkorb", RegexOption.IGNORE_CASE),
+            "Dampfgaraufsatz" to Regex("dampfgaraufsatz|(?<!/)varoma(?!/)", RegexOption.IGNORE_CASE), // not the setting "Min./Varoma/"
+            "Schneebesen" to Regex("schneebesen", RegexOption.IGNORE_CASE),
+            "Klingenschutz" to Regex("klingenschutz|mixerklingenabdeckung", RegexOption.IGNORE_CASE),
+        )
+        private val EXTRAS = listOf("Pfanne", "Sieb", "Schüssel", "Form", "Backofen", "Blech")
+        private val OFF = Regex("herausnehm|abnehm|entfern", RegexOption.IGNORE_CASE)
+
+        fun parse(view: JSONObject): Guide {
+            val recipe = view.optJSONObject("recipe") ?: view
+            val raw = recipe.optJSONArray("ingredients") ?: JSONArray()
+            val ingredients = (0 until raw.length()).map { item(raw.getJSONObject(it)) }
+            val keys = ingredients.map(::keywords)
+            val claimed = BooleanArray(ingredients.size)
+            val steps = recipe.getJSONArray("steps")
+            val stages = ArrayList<Stage>()
+            var inUse = listOf<String>()
+            var lastRun = false
+            var seconds = 0
+            for (s in 0 until steps.length()) {
+                val step = steps.getJSONObject(s)
+                var text = step.optString("text").trim()
+                val machine = step.optJSONObject("machine")?.takeIf { step.optString("kind") == "machine" }
+                // A hand step at the end of a machine step gets its own screen after the run.
+                val after = ArrayList<String>()
+                if (machine != null) {
+                    val spatula = SPATULA.find(text)
+                    if (spatula != null && spatula.range.first == 0) {
+                        stages += hand("Mit dem Spatel nach unten schieben", inUse) // first push down, then run
+                        lastRun = false
+                    } else if (spatula != null) {
+                        after += "Mit dem Spatel nach unten schieben"
+                    }
+                    if (DECANT.containsMatchIn(text)) after += "Umfüllen"
+                    text = DECANT.replace(SPATULA.replace(text, "."), "").replace(Regex("\\.\\.+"), ".").trim().removePrefix(".").trim().replace(Regex("^und\\s+", RegexOption.IGNORE_CASE), "")
+                    text = text.replaceFirstChar { it.titlecase(GERMAN) }
+                }
+                val items = claim(text, ingredients, keys, claimed)
+                val puts = TOOLS.filter { it.second.containsMatchIn(text) && !OFF.containsMatchIn(text) }.map { it.first }
+                val takes = TOOLS.filter { it.second.containsMatchIn(text) && OFF.containsMatchIn(text) }.map { it.first }
+                inUse = (inUse - takes.toSet() + puts).distinct()
+                if (machine == null && text.startsWith("Währenddessen") && stages.lastOrNull()?.job != null) {
+                    stages.last().meanwhile = text
+                    continue
+                }
+                val optional = OPTIONAL.containsMatchIn(text)
+                val job = machine?.let { job(it, text, title(text)) }
+                if (job != null) seconds += job.durationS
+                stages += Stage(
+                    title = if (job != null) title(text) else "Handgriff",
+                    text = text,
+                    items = items,
+                    job = job,
+                    optional = optional,
+                    auto = job != null && lastRun && !optional && items.isEmpty() && puts.isEmpty() && takes.isEmpty() && !HANDS.containsMatchIn(text),
+                    skippable = optional || job == null && text.contains("Spatel", true),
+                    puts = puts,
+                    takes = takes,
+                    inUse = inUse,
+                )
+                lastRun = job != null
+                after.forEach {
+                    stages += hand(it, inUse)
+                    lastRun = false
+                }
+            }
+            // Hand steps after the last run belong to serving: the last screen lists them.
+            val lastJob = stages.indexOfLast { it.job != null }
+            val tail = stages.drop(lastJob + 1)
+            val moved = lastJob >= 0 && tail.none { st -> st.items.any { it.grams != null } }
+            val all = (recipe.optJSONArray("steps")?.let { a -> (0 until a.length()).joinToString(" ") { a.getJSONObject(it).optString("text") } } ?: "")
+            return Guide(
+                id = recipe.optString("id"),
+                title = recipe.optString("title"),
+                servings = if (recipe.isNull("servings")) null else recipe.optInt("servings"),
+                minutes = (seconds + 59) / 60,
+                ingredients = ingredients,
+                stages = if (moved) stages.take(lastJob + 1) else stages,
+                finish = if (moved) tail.map { it.text } else emptyList(),
+                accessories = TOOLS.filter { it.second.containsMatchIn(all) }.map { it.first } + "Messbecher" +
+                    (if (all.contains("Spatel", true)) listOf("Spatel") else emptyList()),
+                extras = EXTRAS.filter { Regex("\\b$it", RegexOption.IGNORE_CASE).containsMatchIn(all) },
+            )
+        }
+
+        private fun hand(text: String, inUse: List<String>) =
+            Stage("Handgriff", text, emptyList(), null, false, false, true, emptyList(), emptyList(), inUse)
+
+        private fun job(m: JSONObject, text: String, name: String): Job {
+            val speed = m.optJSONObject("speed")
+            val of = speed?.optInt("of", SPEED_LEVELS)?.takeIf { it > 0 } ?: SPEED_LEVELS
+            val level = speed?.let { Math.round(it.optInt("level") * SPEED_LEVELS / of.toFloat()) }?.takeIf { it > 0 }
+            val temp = if (m.isNull("temp_c")) null else m.optInt("temp_c").takeIf { it > 0 }
+            val reverse = speed?.optString("direction") == "reverse"
+            val duration = m.optInt("duration_s")
+            val mode = when {
+                Regex("knetstufe|kneten|teig-modus", RegexOption.IGNORE_CASE).containsMatchIn(text) && temp == null -> "knead"
+                text.contains("Schneebesen", true) -> "whisk"
+                Regex("klingenschutz|mixerklingenabdeckung", RegexOption.IGNORE_CASE).containsMatchIn(text) -> "gentle"
+                else -> "manual"
+            }
+            return if (mode == "knead") Job("knead", duration, name = name) else Job(mode, duration, temp, level, reverse && level != null, name)
+        }
+
+        /** The verb after the settings: "15 Min./100°C/Linkslauf/Stufe 1 ohne Messbecher köcheln lassen" → "Köcheln". */
+        fun title(text: String): String {
+            val tail = text.substringAfterLast('/', "")
+            val verb = tail.split(Regex("[^\\p{L}-]+")).firstOrNull { it.length > 2 && it.lowercase(GERMAN) !in VERB_SKIP }
+            return verb?.replaceFirstChar { it.titlecase(GERMAN) } ?: "Am Gerät"
+        }
+
+        private fun number(x: Double): String = when (x) {
+            0.5 -> "½"
+            0.25 -> "¼"
+            0.75 -> "¾"
+            1.5 -> "1½"
+            else -> x.toString().removeSuffix(".0").replace('.', ',')
+        }
+
+        private fun item(i: JSONObject): Item {
+            val raw = i.optString("name").trim()
+            val paren = PAREN.find(raw)?.groupValues?.get(1)?.trim().orEmpty()
+            val parts = PAREN.replace(raw, "").split(',').map { it.trim() }.filter { it.isNotEmpty() }
+            val name = parts.firstOrNull() ?: raw
+            val note = (parts.drop(1) + paren).filter { it.isNotEmpty() }.joinToString(" · ")
+            val amount = if (i.isNull("amount")) null else i.optDouble("amount")
+            val unit = if (i.isNull("unit")) "" else i.optString("unit").trim()
+            val grams = when {
+                amount == null -> null
+                unit.equals("g", true) || unit.equals("ml", true) -> amount
+                unit.equals("kg", true) || unit.equals("l", true) -> amount * 1000
+                else -> Regex("^(\\d+)\\s*g$").find(paren)?.groupValues?.get(1)?.toDouble() // "Würfel Hefe (42 g)"
+            }?.let { Math.round(it).toInt() }
+            val shown = listOfNotNull(amount?.let(::number), unit.takeIf { it.isNotEmpty() && it != "pcs" }).joinToString(" ")
+            return Item(name, grams, if (grams != null) "$grams g" else shown, note)
+        }
+
+        private fun words(text: String) = text.lowercase(GERMAN).split(Regex("[^\\p{L}]+")).filter { it.length >= 2 }
+
+        // The main word of an ingredient and its other telling words.
+        private fun keywords(item: Item): List<String> {
+            val list = words(item.name)
+            val main = list.lastOrNull { it !in STOP }
+            return list.filter { it !in STOP && (it.length >= 4 || it == main) }
+        }
+
+        private fun same(text: String, key: String): Boolean {
+            if (text == key) return true
+            val shorter = minOf(text.length, key.length)
+            if (shorter < 4) return false
+            if (text.commonPrefixWith(key).length >= minOf(shorter, 5)) return true
+            return shorter >= 5 && (text.endsWith(key) || key.endsWith(text)) // "Sellerie" ↔ "Knollensellerie"
+        }
+
+        private fun claim(text: String, all: List<Item>, keys: List<List<String>>, claimed: BooleanArray): List<Item> {
+            val lower = text.lowercase(GERMAN)
+            val said = words(text)
+            val out = ArrayList<Item>()
+            val taken = HashSet<String>() // one "Salz" per step, the second one belongs to a later step
+            for ((n, item) in all.withIndex()) {
+                val key = keys[n].firstOrNull { k -> said.any { same(it, k) } } ?: continue
+                val word = said.first { same(it, key) }
+                // "die restlichen 300 g Wasser": this step takes a part, the ingredient stays open.
+                val before = GRAMS_BEFORE.find(lower.substring(0, maxOf(0, lower.indexOf(word))))
+                if (before != null) {
+                    if (key in taken) continue
+                    taken += key
+                    out += Item(item.name, before.groupValues[1].toInt(), "${before.groupValues[1]} g", item.note)
+                    continue
+                }
+                if (claimed[n] || key in taken) continue
+                claimed[n] = true
+                taken += key
+                out += item
+            }
+            return out
+        }
+    }
+}

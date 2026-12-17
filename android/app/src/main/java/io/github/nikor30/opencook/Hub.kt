@@ -187,6 +187,9 @@ class Hub(private val base: () -> String) {
 
     fun recipeImage(id: String) = bytes("/api/recipes/$id/image")
 
+    /** The recipe made ready for guided cooking on this cooker. */
+    fun guide(id: String): Guide = Guide.parse(JSONObject(call("/api/recipes/$id")))
+
     /** Starts the cook mode with this recipe; the home screen then walks through its steps. */
     fun cook(id: String) {
         call("/api/cook", "POST", JSONObject().put("recipe_id", id))

@@ -81,7 +81,7 @@ fun PanelScreen(panel: Panel) {
         val heat by animateFloatAsState(panel.heat, tween(1200), label = "heat")
         Box(Modifier.fillMaxSize().drawBehind { backdrop(heat) }) {
             // The home screen steps back and fades as a sheet comes up, 1:1 with the sheet.
-            val covered by remember { derivedStateOf { minOf(cook.value, settings.value, tools.value) < 0.001f } }
+            val covered by remember { derivedStateOf { minOf(cook.value, settings.value, tools.value) < 0.001f || panel.guide != null } }
             CompositionLocalProvider(LocalLive provides (!covered && !panel.asleep)) {
                 Home(
                     panel,
@@ -110,6 +110,8 @@ fun PanelScreen(panel: Panel) {
                     else -> TimerSheet(panel, it)
                 }
             }
+            // Guided cooking takes the whole screen; only what asks for an answer comes over it.
+            panel.guide?.let { GuideScreen(panel, it) }
             // What asks for an answer covers everything else: the door, a timer that rings, a request from elsewhere.
             val asked = panel.pending != null
             val modal = asked || panel.alarm != null || panel.doorOpen

@@ -297,3 +297,11 @@ PYTHONPATH=core python tools/android_vectors.py   # Testvektoren für den Kotlin
   brauchen die Bestätigung am Gerät). HA installiert die Integration über die Integration „marketplace“ (kein HACS!) aus
   GitHub main; neue Version: Eintrag neu laden (`config_entries/entry/<id>/reload`), `update.install` auf
   `update.opencook_update`, HA neu starten. Integration 0.3.0 kennt `mode` whisk/gentle.
+- 2026-12-17: **Geführtes Kochen** in der App (`Guide.kt` = Parser ORF → Stufen, `ui/Guided.kt` = Bildschirme, Ablauf in
+  `Panel.kt`): „Kochen“ im Rezept lädt jetzt `/api/recipes/{id}` und führt selbst (nicht mehr `/api/cook`). Übersicht mit
+  Zubehör/Bereitstellen → je Maschinenschritt Waage (Tara pro gewogener Zutat, grün ab 95 %) + Start → Ringe (Zeit/Temp/
+  Stufe, Linkslauf gegen den Uhrzeigersinn) → Handgriffe (Spatel, überspringbar) → Fertig + Warmhalten 70 °C. Präsenzregel:
+  Folgeschritte ohne Zutaten starten nach 5 s nur, wenn HA-Präsenz oder Berührung < 2 min, sonst Ton + warten auf Tipp.
+  Heiß-Warnung ab 75 °C; „Deckel offen?“ = Gewichtssprung > 30 g bei ≥ 75 °C und < 500 U/min (am echten Gerät nicht
+  geprüft). Vom Nutzer entschieden, siehe Mockups in `research/private/guided-mockups/`. Simulator dafür:
+  `tools/simulator.py --fast 20 --pour`. Am 17.12. komplett gegen den Simulator durchgeklickt, NICHT am echten Topf.
