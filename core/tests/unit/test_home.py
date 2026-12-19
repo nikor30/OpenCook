@@ -8,7 +8,7 @@ import httpx
 from fastapi.testclient import TestClient
 
 from opencook.api.app import create_app
-from opencook.ha.client import Door, alerts, door, present, tile
+from opencook.ha.client import Dishwasher, Door, alerts, dishwasher, door, present, tile
 from opencook.settings import DeviceSettings, SettingsStore
 
 FAKE_HA_KEY = "x" * 40  # obviously fake access token
@@ -137,6 +137,82 @@ def test_tiles_speak_german() -> None:
         "Läuft",
         "Song – Band",
     )
+    assert show("sensor.spueler_operation_state", "run", device_class="enum") == ("Läuft", None)
+    assert show(
+        "sensor.spueler_restzeit", "4.1666", device_class="duration", unit_of_measurement="h"
+    ) == ("4:10 h", None)
+    assert show("sensor.spueler_programm", "dishcare_dishwasher_program_eco50")[0] == "Eco 50°"
+    assert show("sensor.spueler_door", "open", device_class="enum") == ("Offen", None)
+
+
+def test_the_dishwasher_is_one_page_and_takes_commands(tmp_path: Path) -> None:
+    programs = ["dishcare_dishwasher_program_eco50", "dishcare_dishwasher_program_quick45"]
+
+    def machine(**states: str) -> Dishwasher | None:
+        parts = {part: {"state": state, "attributes": {}} for part, state in states.items()}
+        parts["remaining"] = {"state": "4.1666", "attributes": {"unit_of_measurement": "h"}}
+        parts["selected"] = {
+            "state": states.get("selected", "unavailable"),
+            "attributes": {"options": programs},
+        }
+        return dishwasher(parts)
+
+    assert machine(state="unavailable") is None
+    run = machine(state="run", active=programs[0], phase="prerinse", progress="4.0", abort="x")
+    assert run is not None
+    assert (run.text, run.program, run.phase, run.remaining_min, run.progress) == (
+        "Läuft",
+        "Eco 50°",
+        "Vorspülen",
+        250,
+        0.04,
+    )
+    assert (run.can_start, run.can_abort, run.programs) == (False, True, [])
+    ready = machine(state="ready", selected=programs[1], start="unknown", rinse_aid="empty")
+    assert ready is not None
+    assert (ready.program, ready.can_start, ready.remaining_min) == ("Schnell 45°", True, None)
+    assert ([p.name for p in ready.programs], ready.notes) == (
+        ["Eco 50°", "Schnell 45°"],
+        ["Klarspüler leer"],
+    )
+
+    ha = FakeHA()
+    with make(tmp_path, ha, ha_dishwasher="spueler") as c:
+        shown = c.get("/api/home").json()["dishwasher"]
+        codes = [
+            c.post("/api/home/dishwasher", json=body).status_code
+            for body in (
+                {"action": "program", "value": programs[1]},
+                {"action": "option", "value": "half_load"},
+                {"action": "start"},
+                {"action": "option", "value": "self_destruct"},
+            )
+        ]
+    with make(tmp_path, FakeHA()) as c:
+        unset = c.post("/api/home/dishwasher", json={"action": "start"}).status_code
+
+    assert shown is None  # the fake home has no such machine
+    assert (codes, unset) == ([204, 204, 204, 422], 409)
+    assert [(path, body) for _, path, body in ha.calls] == [
+        (
+            "/api/services/select/select_option",
+            {"entity_id": "select.spueler_selected_program", "option": programs[1]},
+        ),
+        ("/api/services/homeassistant/toggle", {"entity_id": "switch.spueler_half_load"}),
+        ("/api/services/button/press", {"entity_id": "button.spueler_start"}),
+    ]
+
+
+def test_a_finish_time_counts_down() -> None:
+    done = tile(
+        {
+            "entity_id": "sensor.spueler_program_finish_time",
+            "state": "2026-12-19T19:42:00+00:00",
+            "attributes": {"device_class": "timestamp"},
+        },
+        date(2026, 12, 19),
+    )
+    assert done.until == datetime(2026, 12, 19, 19, 42, tzinfo=UTC)
 
 
 def test_the_door_is_the_chosen_camera_and_rings_for_a_while() -> None:

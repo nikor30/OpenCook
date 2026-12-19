@@ -9,12 +9,24 @@ import httpx
 from fastapi import APIRouter, HTTPException, Request, Response
 from pydantic import BaseModel, Field
 
-from opencook.ha.client import PRESS, EntityOption, HomeAssistant, HomeView
+from opencook.ha.client import (
+    DISHWASHER_OPTIONS,
+    PRESS,
+    EntityOption,
+    HomeAssistant,
+    HomeView,
+    dishwasher_entities,
+)
 from opencook.settings import ENTITY_PATTERN, DeviceSettings
 
 
 class Press(BaseModel):
     entity_id: str
+
+
+class Wash(BaseModel):
+    action: Literal["start", "abort", "power", "program", "option"]
+    value: str = Field(default="", max_length=200)  # the program, or which option to switch
 
 
 class Notify(BaseModel):
@@ -57,6 +69,25 @@ def make_router(
             await ha.press(current, body.entity_id)
         except httpx.HTTPError as err:
             raise HTTPException(502, "Home Assistant hat nicht geantwortet.") from err
+        return Response(status_code=204)
+
+    @router.post("/dishwasher", status_code=204)
+    async def wash(body: Wash) -> Response:
+        current = settings()
+        parts = dishwasher_entities(current.ha_dishwasher)
+        if not parts:
+            raise HTTPException(409, "Es ist kein Geschirrspüler eingerichtet.")
+        if body.action == "option" and body.value not in DISHWASHER_OPTIONS:
+            raise HTTPException(422, "Diese Option gibt es nicht.")
+        try:
+            if body.action == "program":
+                await ha.select(current, parts["selected"], body.value)
+            else:  # a button to press or a switch to flip
+                await ha.press(
+                    current, parts[body.value if body.action == "option" else body.action]
+                )
+        except httpx.HTTPError as err:
+            raise HTTPException(502, "Der Geschirrspüler hat das nicht angenommen.") from err
         return Response(status_code=204)
 
     @router.post("/media", status_code=204)

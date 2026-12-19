@@ -72,6 +72,8 @@ SHOWN_DOMAINS = {
     "alarm_control_panel",
     "sun",
     "todo",
+    "select",
+    "input_select",
 }
 WEATHER = {
     "sunny": ("sun", "Sonnig"),
@@ -142,6 +144,8 @@ DOMAIN_ICONS = {
     "alarm_control_panel": "lock",
     "sun": "sun",
     "todo": "list",
+    "select": "list",
+    "input_select": "list",
 }
 STATES_DE = {
     "on": "An",
@@ -164,11 +168,69 @@ STATES_DE = {
     "armed_home": "Scharf (zu Hause)",
     "armed_away": "Scharf",
     "disarmed": "Unscharf",
+    # Home Connect appliances (operation state, door)
+    "run": "Läuft",
+    "finished": "Fertig",
+    "ready": "Bereit",
+    "inactive": "Aus",
+    "delayedstart": "Startet später",
+    "pause": "Pausiert",
+    "actionrequired": "Eingriff nötig",
+    "aborting": "Bricht ab",
+    "error": "Fehler",
     "above_horizon": "Tag",
     "below_horizon": "Nacht",
 }
+# Home Connect programs, by what follows "_program_" in the option
+PROGRAMS_DE = {
+    "eco50": "Eco 50°",
+    "auto2": "Auto 45–65°",
+    "intensiv70": "Intensiv 70°",
+    "glas40": "Glas 40°",
+    "quick45": "Schnell 45°",
+    "quick65": "1 Stunde 65°",
+    "nightwash": "Leise",
+    "prerinse": "Vorspülen",
+    "machinecare": "Maschinenpflege",
+}
+PHASES_DE = {
+    "prerinse": "Vorspülen",
+    "mainwash": "Reinigen",
+    "finalrinse": "Klarspülen",
+    "drying": "Trocknen",
+}
+# The dishwasher's entities in Home Assistant (integration "Home Connect Local"): part → entity,
+# with the device's prefix (setting ha_dishwasher) in place of {}.
+DISHWASHER = {
+    "state": "sensor.{}_operation_state",
+    "remaining": "sensor.{}_remaining_program_time",
+    "progress": "sensor.{}_program_progress",
+    "phase": "sensor.{}_program_phase",
+    "active": "sensor.{}_active_program",
+    "selected": "select.{}_selected_program",
+    "start": "button.{}_start",
+    "abort": "button.{}_abort",
+    "power": "switch.{}_power",
+    "door": "binary_sensor.{}_door",
+    "salt": "sensor.{}_salt",
+    "rinse_aid": "sensor.{}_rinse_aid",
+}
+# Extras that can be switched on for the next run: part → name; the entity is switch.{}_<part>.
+DISHWASHER_OPTIONS = {
+    "half_load": "Halbe Beladung",
+    "variospeedplus": "varioSpeed Plus",
+    "intensiv_zone": "Intensivzone",
+    "hygiene_plus": "Hygiene Plus",
+    "silence_on_demand": "Leise auf Abruf",
+}
+SUPPLIES = {"salt": "Salz", "rinse_aid": "Klarspüler"}
 ACTIVE_STATES = {"on", "open", "opening", "unlocked", "home", "playing", "active", "heating"}
 WEEKDAYS = ["Mo.", "Di.", "Mi.", "Do.", "Fr.", "Sa.", "So."]
+
+
+class Choice(BaseModel):
+    id: str
+    name: str
 
 
 class Tile(BaseModel):
@@ -196,6 +258,30 @@ class Door(BaseModel):
     rung: datetime | None = None
 
 
+class Toggle(BaseModel):
+    id: str
+    name: str
+    on: bool
+    available: bool
+
+
+class Dishwasher(BaseModel):
+    state: str  # Home Connect: inactive, ready, run, finished, …
+    text: str  # the same in German
+    program: str | None = None  # what runs, otherwise what is chosen
+    phase: str | None = None
+    remaining_min: int | None = None
+    progress: float | None = None  # 0–1
+    door_open: bool | None = None
+    power: bool | None = None
+    can_start: bool = False
+    can_abort: bool = False
+    selected: str | None = None
+    programs: list[Choice] = []  # empty while nothing can be chosen
+    options: list[Toggle] = []
+    notes: list[str] = []  # e.g. "Klarspüler leer"
+
+
 class HomeView(BaseModel):
     configured: bool
     reachable: bool = False
@@ -211,6 +297,7 @@ class HomeView(BaseModel):
     shopping: bool = False
     # Light in the room in lux, when a sensor is chosen and reports a number.
     lux: float | None = None
+    dishwasher: Dishwasher | None = None
 
 
 class EntityOption(BaseModel):
@@ -227,6 +314,26 @@ def _number(value: Any, digits: int = 1) -> str | None:
     if "." in text:
         text = text.rstrip("0").rstrip(".")
     return text.replace(".", ",")
+
+
+def _label(state: str) -> str:
+    """A state or option in German, as far as it is known."""
+    program = state.rpartition("_program_")[2]
+    return STATES_DE.get(state) or PROGRAMS_DE.get(program) or program.replace("_", " ")
+
+
+def _minutes(value: Any, unit: Any) -> int | None:
+    seconds = {"h": 3600, "min": 60, "s": 1}.get(str(unit))
+    try:
+        return round(float(value) * seconds / 60) if seconds else None
+    except (TypeError, ValueError):
+        return None
+
+
+def _duration(value: Any, unit: Any) -> str | None:
+    """Hours and minutes of a duration sensor: 4.17 h → 4:10 h."""
+    minutes = _minutes(value, unit)
+    return None if minutes is None else f"{minutes // 60}:{minutes % 60:02d} h"
 
 
 def _when(start: str, all_day: bool, today: date) -> str | None:
@@ -266,7 +373,12 @@ def tile(entity: dict[str, Any], today: date) -> Tile:
         out.icon = SENSOR_ICONS.get(device_class, "gauge")
         number = _number(state)
         unit = attrs.get("unit_of_measurement")
-        out.value = f"{number or state}{f' {unit}' if unit else ''}"
+        out.value = f"{number or _label(state)}{f' {unit}' if unit else ''}"
+        if device_class == "duration":
+            out.value = _duration(state, unit) or out.value
+        if device_class == "timestamp":  # e.g. when the dishwasher is done: the screens count down
+            with contextlib.suppress(ValueError):
+                out.until = datetime.fromisoformat(state)
     elif domain == "binary_sensor":
         icon, on, off = BINARY.get(device_class, ("dot", "An", "Aus"))
         out.icon, out.value = icon, on if state == "on" else off
@@ -299,12 +411,66 @@ def tile(entity: dict[str, Any], today: date) -> Tile:
     elif domain == "calendar":
         out.value = str(attrs.get("message") or "Kein Termin")
         out.detail = _when(str(attrs.get("start_time", "")), bool(attrs.get("all_day")), today)
+    elif domain in ("select", "input_select"):
+        out.value = _label(state)
     elif domain == "todo":
         out.value = f"{state} offen"
     elif domain == "timer" and state == "active":
         with contextlib.suppress(ValueError):
             out.until = datetime.fromisoformat(str(attrs.get("finishes_at")))
     return out
+
+
+def dishwasher(parts: dict[str, dict[str, Any]]) -> Dishwasher | None:
+    """The dishwasher's page from its Home Assistant states ([parts]: see DISHWASHER)."""
+
+    def state(part: str) -> str | None:
+        value = str(parts.get(part, {}).get("state", "unavailable"))
+        return None if value in ("unavailable", "unknown") else value
+
+    now = state("state")
+    if now is None:
+        return None
+    running = now in ("run", "pause", "delayedstart", "aborting")
+    chosen = parts.get("selected", {}).get("attributes") or {}
+    program = state("active") if running or now == "finished" else state("selected")
+    remaining = parts.get("remaining", {})
+    unit = (remaining.get("attributes") or {}).get("unit_of_measurement")
+    progress = _number(state("progress"))
+    return Dishwasher(
+        state=now,
+        text=_label(now),
+        program=_label(program) if program else None,
+        phase=PHASES_DE.get(state("phase") or "") if running else None,
+        remaining_min=_minutes(state("remaining"), unit) if running else None,
+        progress=float(progress.replace(",", ".")) / 100 if progress and running else None,
+        door_open=None if state("door") is None else state("door") == "on",
+        power=None if state("power") is None else state("power") == "on",
+        can_start=str(parts.get("start", {}).get("state")) != "unavailable" and not running,
+        can_abort=str(parts.get("abort", {}).get("state")) != "unavailable" and running,
+        selected=state("selected"),
+        programs=[Choice(id=str(o), name=_label(str(o))) for o in chosen.get("options") or []]
+        if state("selected")
+        else [],
+        options=[
+            Toggle(id=part, name=name, on=state(part) == "on", available=state(part) is not None)
+            for part, name in DISHWASHER_OPTIONS.items()
+            if part in parts
+        ],
+        notes=[
+            f"{name} {'fast leer' if state(part) == 'nearly_empty' else 'leer'}"
+            for part, name in SUPPLIES.items()
+            if state(part) in ("empty", "nearly_empty")
+        ],
+    )
+
+
+def dishwasher_entities(prefix: str) -> dict[str, str]:
+    """Part → entity id of the dishwasher with this prefix; empty when none is set."""
+    if not prefix:
+        return {}
+    switches = {part: "switch.{}_" + part for part in DISHWASHER_OPTIONS}
+    return {part: entity.format(prefix) for part, entity in (DISHWASHER | switches).items()}
 
 
 def _lux(state: str) -> float | None:
@@ -395,6 +561,7 @@ class HomeAssistant:
             *settings.ha_alerts,
             settings.ha_shopping,
             settings.ha_lux,
+            settings.ha_dishwasher,
         )
         if self._cache and self._cache[1] == key and time.monotonic() - self._cache[0] < CACHE_S:
             return self._cache[2]
@@ -418,6 +585,10 @@ class HomeAssistant:
             sensors = list(await asyncio.gather(*(one(e) for e in settings.ha_wake)))
             warnings = list(await asyncio.gather(*(one(e) for e in settings.ha_alerts)))
             light = await one(settings.ha_lux) if settings.ha_lux else None
+            machine = dishwasher_entities(settings.ha_dishwasher)
+            washing = dict(
+                zip(machine, await asyncio.gather(*(one(e) for e in machine.values())), strict=True)
+            )
             tiles = [
                 tile(e, self._today())
                 for e in entities
@@ -445,6 +616,7 @@ class HomeAssistant:
             alerts=alerts(warnings, self._now()),
             shopping=bool(settings.ha_shopping),
             lux=_lux(light["state"]) if light else None,
+            dishwasher=dishwasher(washing),
         )
 
     async def media(
@@ -490,6 +662,16 @@ class HomeAssistant:
             f"{settings.ha_url}/api/services/{domain}/{service}",
             headers=self._headers(settings),
             json={"entity_id": entity_id},
+        )
+        response.raise_for_status()
+        self._cache = None
+
+    async def select(self, settings: DeviceSettings, entity_id: str, option: str) -> None:
+        """Choose one option of a select, e.g. the dishwasher's program."""
+        response = await self._client.post(
+            f"{settings.ha_url}/api/services/{entity_id.split('.', 1)[0]}/select_option",
+            headers=self._headers(settings),
+            json={"entity_id": entity_id, "option": option},
         )
         response.raise_for_status()
         self._cache = None

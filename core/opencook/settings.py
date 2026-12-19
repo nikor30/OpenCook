@@ -23,7 +23,7 @@ MAX_HA_ENTITIES = 18
 
 
 # Read from the environment on every start, never written to the settings file.
-ENV_ONLY = {"mealie_url", "mealie_token", "mealie_tokens", "ha_notify"}
+ENV_ONLY = {"mealie_url", "mealie_token", "mealie_tokens", "ha_notify", "ha_dishwasher"}
 
 
 class DeviceSettings(BaseModel):
@@ -50,6 +50,8 @@ class DeviceSettings(BaseModel):
     ha_notify: dict[str, str] = {}
     # An illuminance sensor: the cooker's screen gets brighter with the light in the room.
     ha_lux: str = ""
+    # The dishwasher's entity prefix in Home Assistant, e.g. "siemens_dishwasher" (env only).
+    ha_dishwasher: str = ""
 
     @property
     def configured(self) -> bool:
@@ -237,6 +239,7 @@ class SettingsStore:
                     if "=" in pair
                 ),
                 ha_lux=os.environ.get("OC_HA_LUX", ""),
+                ha_dishwasher=os.environ.get("OC_HA_DISHWASHER", ""),
                 ha_notify=dict(
                     pair.split("=", 1)
                     for pair in os.environ.get("OC_HA_NOTIFY", "").split(",")
