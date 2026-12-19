@@ -8,7 +8,16 @@ import httpx
 from fastapi.testclient import TestClient
 
 from opencook.api.app import create_app
-from opencook.ha.client import Dishwasher, Door, alerts, dishwasher, door, present, tile
+from opencook.ha.client import (
+    Dishwasher,
+    Door,
+    alerts,
+    dishwasher,
+    door,
+    present,
+    runs,
+    tile,
+)
 from opencook.settings import DeviceSettings, SettingsStore
 
 FAKE_HA_KEY = "x" * 40  # obviously fake access token
@@ -168,12 +177,29 @@ def test_the_dishwasher_is_one_page_and_takes_commands(tmp_path: Path) -> None:
         0.04,
     )
     assert (run.can_start, run.can_abort, run.programs) == (False, True, [])
-    ready = machine(state="ready", selected=programs[1], start="unknown", rinse_aid="empty")
+    ready = machine(
+        state="ready",
+        selected=programs[1],
+        start="unknown",
+        rinse_aid="empty",
+        salt="full",
+        energy="69.0",
+        care="22",
+        smart_filter_cleaning="on",
+        machine_care="off",
+    )
     assert ready is not None
     assert (ready.program, ready.can_start, ready.remaining_min) == ("Schnell 45°", True, None)
-    assert ([p.name for p in ready.programs], ready.notes) == (
-        ["Eco 50°", "Schnell 45°"],
-        ["Klarspüler leer"],
+    assert [p.name for p in ready.programs] == ["Eco 50°", "Schnell 45°"]
+    assert [(s.name, s.text, s.ok) for s in ready.supplies] == [
+        ("Salz", "Genug", True),
+        ("Klarspüler", "Leer", False),
+    ]
+    assert (ready.notes, ready.energy, ready.water, ready.care_in) == (
+        ["Filter reinigen"],
+        69,
+        None,
+        22,
     )
 
     ha = FakeHA()
@@ -201,6 +227,13 @@ def test_the_dishwasher_is_one_page_and_takes_commands(tmp_path: Path) -> None:
         ("/api/services/homeassistant/toggle", {"entity_id": "switch.spueler_half_load"}),
         ("/api/services/button/press", {"entity_id": "button.spueler_start"}),
     ]
+
+
+def test_a_start_is_counted_once() -> None:
+    assert runs([]) == 0
+    assert runs(["run", "finished", "ready", "delayedstart", "run", "finished"]) == 2
+    # a pause and a lost connection are the same run going on
+    assert runs(["ready", "run", "pause", "run", "unavailable", "unknown", "run", "inactive"]) == 1
 
 
 def test_a_finish_time_counts_down() -> None:
