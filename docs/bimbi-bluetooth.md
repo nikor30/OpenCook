@@ -33,11 +33,20 @@ Einmal `media volume --stream 3 --set 15` (wird pro Ausgabegerät gespeichert), 
 regeln, Regler in OpenCook auf 100 % lassen. AVRCP einschalten hilft nicht: der Dienst setzt die
 Bluetooth-Lautstärke beim Verbinden wieder auf 7.
 
+**Ausgabe wählen:** Das Radio der App spielt nach Einstellung (Radio-Bildschirm oder Einstellungen → Radio,
+Prefs `output`) über den Lautsprecher (`bluetooth`, Standard) oder im Gerät (`local`). „Bluetooth“ weckt den
+Lautsprecher vor dem Start (`BluetoothA2dp.connect`) und wartet bis zu 15 s auf ihn, sonst spielt das Gerät
+selbst. „Im Gerät“ nimmt ihm nur den Ton weg (`BluetoothA2dp.setActiveDevice(null)`): die Verbindung und damit
+die Steuerung der Anlage bleiben, Android regelt dann wieder den eigenen Lautsprecher. Beides ist versteckte
+API (Android 10: mit BLUETOOTH_ADMIN offen).
+
 Rückbau: Overlay löschen (`/product` wie oben beschreibbar machen), `setprop persist.bluetooth.a2dp.sink true`,
 Neustart.
 
-Das Sony-Radio (CMT-X5CDB) lässt sich über Bluetooth weiterhin nicht **steuern**: es bietet Android nur
-A2DP-Sink, AVRCP und PnP an, keinen Steuerkanal (SDP, unabhängig von Bimbis Rolle). Steuern nur per IR.
+**Steuern** lässt sich das Sony-Radio (CMT-X5CDB) seit 2026-12-19 auch: es bietet zwar selbst keinen
+Steuerkanal an (sein SDP kennt nur A2DP-Sink, AVRCP und PnP), verbindet sich aber von sich aus zu einem
+RFCOMM-Dienst, den OpenCook auf Bimbi bereitstellt – sobald die Bluetooth-Verbindung steht, also nur mit
+der Quellenrolle oben. Protokoll: `docs/protocol/sony-tandem.md`.
 
 ## Werks-Ziffernmaske abgeschaltet
 

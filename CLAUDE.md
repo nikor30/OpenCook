@@ -349,3 +349,193 @@ PYTHONPATH=core python tools/android_vectors.py   # Testvektoren für den Kotlin
   Pflege; Test prüft, dass jedes Programm genau einmal vorkommt). Vorschau der Bilder ohne Gerät: SVG-Pfade per Playwright
   rendern. Geführtes Kochen: „Auf 0 stellen“ jetzt in der Topf-Anzeige jedes Schritts (auch im Lauf); Deckel-/Wasserwächter
   rechnen mit `plateG`, damit eine Tara kein Sprung ist. App-Extra `--es open <sheet>` öffnet ein Sheet (nur Anzeige).
+- 2026-12-19: **Startbildschirm mit Kacheln verschiedener Größe** (`Cell` + `pack()` in `ui/Parts.kt`, eigenes `Layout` in
+  `Home`): Rezept-Kachel 3×2 mit Foto zum Blättern (`FoodTile`: folgt dem Finger, Schwung wirft eine Seite weiter, blättert
+  allein alle 5 min, ein geplantes Essen bleibt vorn; Fotos kommen über `panel.want(card)` erst bei Bedarf), Radio-Kachel
+  2×1 mit Ein/Aus und „nächster Sender“ direkt auf der Kachel (zuletzt gehörter Sender in Prefs `last_station`). Knöpfe in
+  einer Kachel bekommen `host = "tile:…"`, damit der Drehknopf sie in der Zeile der Kachel liest. Kacheln gleiten an neue
+  Plätze (`Modifier.glide()`, nur Position). Glas wirft in den hellen Themen einen weichen Schatten (`Glass.lift`, in das
+  Bitmap gemalt, das dafür ringsum größer ist als das Teil); `Photo()` malt Fotos einmal mit runden Ecken und blendet über.
+  **Radio aus der Ferne:** App `GET/PUT /api/radio` (`station`, `playing`, `volume`, `skip`; ohne Präsenzregel, Aufrufe laufen
+  über den Main-Thread), HA-Integration 0.4.0 mit `media_player` „Radio“ (nur wenn `/api/radio` antwortet, also direkt an
+  Bimbi). Gemessen am Gerät: Blättern 9 ms/Bild (Median), in Ruhe mit laufendem Radio 15 Bilder/s für die Pegel-Striche
+  (`Playing`, folgen NICHT der Musik). Frekvence 1 sendet Titel mit kaputten Umlauten (U+FFFD schon im Strom).
+  Die Integration 0.4.0 ist in HA noch NICHT installiert (kommt erst mit GitHub main).
+- 2026-12-19: **Sony-Anlage (CMT-X5CDB) ist per Bluetooth voll steuerbar** – das „nur IR“ vom 16.12. war falsch. Sonys
+  Steuerprotokoll „Tandem“ (Music Center) läuft andersherum als gedacht: das HANDY ist der RFCOMM-Server (Dienst
+  `com.sony.songpal.tandem`, UUID in `Sony.kt`), die Anlage wählt sich ~0,5 s nach dem Bluetooth-Verbindungsaufbau ein –
+  und nur dann (Listener später gestartet → einmal Bluetooth neu verbinden). Braucht Bimbis A2DP-Quellenrolle. Protokoll:
+  **docs/protocol/sony-tandem.md** (Clean-Room aus der eigenen APK + Live-Mitschnitt). App: `Tandem.kt` (Rahmen),
+  `Sony.kt` (Zustand + Befehle), `SonySheet` in `ui/Tools.kt` (Quelle, Sender-Speicher, CD/USB-Tasten, Klang, Schlummern,
+  Aus), API `GET/PUT /api/sony`. Live belegt, über die App am Gerät: Handshake, Lautstärke (0–31, nur schrittweise, kein
+  Stumm), alle Quellen (DAB/FM/CD/USB/AUX) und zurück auf Bluetooth, Senderinfo, Speicherlisten DAB (12) und FM (6),
+  Speicherplatz spielen, Sender +/−, Suchlauf, ClearAudio+/Klangvorgabe/Weites Stereo, Schlummern, Ausschalten – und
+  Aufwecken aus der Bereitschaft per „Auf Sony abspielen“ (A2DP-connect, ~6 s, wählt sich danach selbst ein). Ein
+  Bluetooth-Neustart auf Bimbi lässt die Anlage auf den Bluetooth-Eingang springen. NICHT belegt: CD-/USB-Tasten
+  (keine CD, kein Stick eingelegt), Suchlauf −.
+  **Nachmittags dazu:** Sender speichern (`Sony.store`) und Plätze tauschen (`Sony.swap`, drei hörbare Sprünge, ~10 s;
+  die Anlage kann nichts löschen → die geparkte Kopie bleibt auf einem hinteren Platz und zählt in der App als frei;
+  vom Test liegen Kopien auf DAB-Platz 13 und 20), eigene Klangkurve (5 Bänder ±10; unter der Mitte meldet die Anlage
+  die Stufe um 42 zu hoch zurück), Ansichten „Ordnen“ und Klang im `SonySheet`, Drehknopf stellt Lautstärke und Bänder.
+  Senderlogos aus radio-browser.info (`Radio.wantLogos`, `rankLogos`; 10 von 12 DAB-Sendern, M94.5 und Radio 2Day ohne),
+  FM-Plätze heißen erst nach dem ersten Hören (RDS-Name in Prefs `fm_names`). Die Senderliste gibt die Anlage erst auf
+  Sendung heraus (`40 00`), sonst schließt sie sofort. HA: `media_player` „Anlage“ (ein/aus, Quelle inkl. Speicherplätze,
+  Lautstärke, Klang) + Dienst `opencook.hifi` (store/swap/curve/wide/sleep/key), im HA-Container gegen Bimbi geprüft.
+  Mitlesen: `adb logcat -s Sony:V`. Jede App-Installation kappt die Verbindung zur Anlage → Bluetooth einmal neu
+  verbinden, dabei springt sie auf den Bluetooth-Eingang.
+  **Lautstärkefalle:** das Sony stand auf 31/31, weil Android den Bluetooth-Ton digital dämpfte → Wechsel auf DAB war
+  sehr laut. Darum: `Radio.handOver` (Sony leiser, dann Android-Pegel voll; danach regelt nur noch das Sony) und vor jedem
+  Verlassen des Bluetooth-Eingangs erst auf `Sony.QUIET` (10). Java ohne APK am Gerät ausführen:
+  `CLASSPATH=/data/local/tmp/x.dex app_process /system/bin Klasse` (adb-Shell ist root, BluetoothAdapter geht).
+  Werkzeuge + Mitschnitte: `research/private/sony-tandem/`.
+- 2026-12-19 abends: **Radio-Bildschirm neu (`ui/Listen.kt`) und Ausgabe wählbar.** Prefs `output` = `bluetooth` (Standard:
+  das Radio spielt über das Sony und weckt es dafür – der Sender startet erst, wenn die Anlage den Ton hat, sonst nach
+  15 s im Gerät) oder `local`. „Im Gerät“ bei verbundener Anlage = verstecktes `BluetoothA2dp.setActiveDevice(null)`:
+  Android schickt allen Ton an den eigenen Lautsprecher, die Verbindung und der Tandem-Steuerkanal bleiben (live geprüft,
+  `onSpeaker` heißt seitdem „ist aktives A2DP-Gerät“, nicht nur „verbunden“). Alternative, falls das einmal nicht geht:
+  `MediaPlayer.setPreferredDevice(Lautsprecher)` routet auch mit Allwinners Player, aber die Lautstärke des eigenen
+  Lautsprechers lässt sich dann nicht stellen (AudioManager stellt immer das aktive Gerät). API `PUT /api/radio {output}`,
+  HA: Klangmodus des Radio-Mediaplayers („Gerät“/„Sony“). Bildschirm: Cover-Reihe zum Wischen (`Covers`, Position in
+  Covern ohne Ende, ein Wisch = ein Sender weiter), Farben des Covers als Schein auf dem Sheet (`wash`: auf 6×6 Pixel
+  verkleinert und in Stufen gestreckt = Unschärfe ohne Blur, einmal gemalt), Cover tritt zurück solange nichts klingt,
+  Sender-Regal bis an den Rand. Gemessen: 11–13 ms/Bild. Logos werden jetzt mit bis zu 767 px geladen (`picture(…, 384)`).
+  Knopf-Ids im Sheet dürfen nicht wie die der Startkachel heißen (`spots` ist nach Id, nicht nach Ebene) → `radio-before/-after`.
+  **LG Music Flow (später):** die Boxen sind in HA schon da (`media_player.music_flow_*`, dazu Cast-Gruppen) → Weg wäre
+  Core `POST /api/home/media` um `play` mit Sender-URL (`media_player.play_media`) erweitern und sie als weitere Ausgabe
+  anbieten; noch NICHT gebaut. Die HA-Integration mit dem Klangmodus ist nur per ruff geprüft, nicht in HA gelaufen.
+- 2026-12-19 abends: **Geschirrspüler (Siemens, Home Connect)** ist in HA (`*.kuche_geschirrspuler_*`, Zugangsdaten im Tresor
+  „Home Connect API Home Assistant“). Kacheln im Core: `sensor.…_operation_state` und `sensor.…_program_finish_time`.
+  `ha/client.py`: Sensor-Zustände laufen durch `STATES_DE` (Home-Connect-Zustände ergänzt), `device_class: timestamp` setzt
+  `until` → beide Oberflächen zählen herunter. Die Endzeit ist ohne laufendes Programm `unavailable` („–“). Diese Änderung
+  ist noch NICHT committet/auf CT 121; der Countdown ist mit laufendem Programm nicht beobachtet.
+- 2026-12-19 19:47: **Geschirrspüler lokal (in Arbeit):** SN95EX07CE = 192.168.10.203, lokaler Kanal Port 443 (TLS-PSK) antwortet.
+  HA-Integration „Home Connect Local“ (`homeconnect_ws` 1.0.6) ist über Marketplace installiert (WebSocket-Befehle heißen
+  `marketplace/…`, Installieren = `marketplace/repository/install {repository: <id>, version}`), aber noch NICHT eingerichtet:
+  ihr Config-Flow verlangt die Profil-ZIP (Home Connect Profile Downloader, Ziel „openHAB“, nur mit Anmeldung des Nutzers).
+  ZIP gehört nach `research/private/homeconnect/` (enthält den Geräteschlüssel, nie committen). Danach: Kacheln auf die
+  lokalen Entitäten umstellen, Geschirrspüler-Bildschirm in der App (Programm, Start, Stopp), Cloud-Integration entfernen.
+- 2026-12-19 20:15: **Geschirrspüler läuft lokal in HA** (`homeconnect_ws`, Entitäten `*.siemens_dishwasher_*`, Gerät in HA
+  „Geschirrspüler“, deutsche Namen für Zustand/Restzeit/Programm/starten). Einrichtung: HA hatte das Gerät per zeroconf
+  gefunden, der Flow dazu wartet auf die ZIP (`/api/file_upload` → `{"file": id}`); ein eigener Flow bricht mit
+  `already_in_progress` ab. Profil: `research/private/homeconnect/profile.zip` (Schlüssel!). Bimbis Kacheln im Core zeigen
+  auf die lokalen Entitäten (Zustand, Restzeit, starten). Während ein Programm läuft, sind `select.…_selected_program` und
+  `button.…_start` `unavailable`. Neu im Code, NICHT committet/ausgerollt: Core `Tile.options` + `POST /api/home/select`
+  (select/input_select), `PROGRAMS_DE`, Dauer-Sensoren als „4:10 h“; App `ChoiceSheet` (Kachel mit Optionen öffnet die
+  Auswahl, `Panel.pick`). Core lokal gegen das echte HA geprüft (Läuft, 4:02 h, Eco 50°); die Auswahl selbst ist nur per
+  Test belegt, am Gerät noch nicht. Die Cloud-Integration `home_connect` läuft noch parallel (beide gleichzeitig geht).
+- 2026-12-19 21:00: **Geschirrspüler-Seite auf Bimbi.** Core `5b764ee` (GitHub main, CT 121): `OC_HA_DISHWASHER=siemens_dishwasher`
+  (nur ENV, Präfix der lokalen Entitäten) → `/api/home` liefert `dishwasher` (Zustand, Programm, Phase, Restzeit, Fortschritt,
+  Programme, Extras, Hinweise wie „Klarspüler leer“), `POST /api/home/dishwasher {action: start|abort|power|program|option, value}`.
+  Die kleinen Geschirrspüler-Kacheln sind aus `ha_entities` wieder raus. App: breite Kachel `DishTile` (Kachel-Id `dish`,
+  ausblendbar), Seite `DishSheet` (`ui/Tools.kt`; Abbrechen braucht einen zweiten Tipp), Signal beim Ende in `Panel.washed`
+  (Ton, Hinweis 10 min, Handy wenn niemand da) – nur wenn die App den Lauf vorher laufen sah. Am Gerät gesehen: Kachel und Seite
+  mit laufendem Eco 50° (Restzeit, Phase, Klarspüler leer). NICHT belegt: Starten, Programmwahl, Extras, Ein/Aus, Abbrechen an
+  der echten Maschine und das Signal am Ende. Die App-Änderungen sind installiert, aber NICHT committet. `adb` liegt unter
+  `/root/android-sdk/platform-tools/adb` (nicht im PATH).
+- 2026-12-19 21:55: **Geschirrspüler-Seite mit Gerät, Marke und Zahlen.** Core `b88ab8d` (main, CT 121): `dishwasher` liefert dazu
+  `supplies` (Salz/Klarspüler: Genug/Fast leer/Leer), `energy`/`water` (Prognose der Maschine in %, eigene Skala, KEINE kWh/Liter –
+  die Maschine misst nichts, eine Messsteckdose gibt es nicht), `care_in` (Läufe bis zur Maschinenpflege), `brand`/`model`
+  (HA `/api/template` mit `device_attr`), `runs_week` (Starts in 7 Tagen aus HA `/api/history/period`, braucht `end_time`, sonst
+  nur 1 Tag; 10 min gepuffert; die lokale Entität hat erst seit 19.12. 20:11 Verlauf). `notes` sind jetzt nur noch Meldungen der
+  Maschine (Filter reinigen, Entkalken, Maschinenpflege fällig). App: Kopf mit Foto + Schriftzug + Modell, darunter sechs Felder
+  (`DishSheet`). Foto und Schriftzug liegen NICHT im Repo (Markenrecht/Urheberrecht): `research/private/dishwasher/{photo,logo}.png`
+  → auf dem Gerät `/data/data/io.github.nikor30.opencook/files/dish/` (adb push nach /data/local/tmp, cp, chown auf die App-uid);
+  ohne Dateien zeigt die Seite den Markennamen als Text. `pm clear` löscht sie. Am Gerät gesehen mit laufendem Programm; die
+  Ansicht im Ruhezustand (Programme 3 pro Reihe) ist noch NICHT gesehen. App-Änderungen weiter NICHT committet.
+- 2026-12-20: **LG-Kühlschrank (2RES1VE61NFA2 / GSJV70PZTE, ThinQ2)** = 192.168.10.163 (`lgsmartfridge2open`, MAC im Pi-hole
+  = Ende der Geräte-ID), WLAN-Modul RTL8711AM, Firmware `clip_hna_v1.9.229`. Kein offener TCP-Port, kein Matter → lokal nur
+  über einen Cloud-Ersatz: **rethink** (github.com/anszom/rethink, Modell steht dort als „preliminary support“; Wiki-Seite
+  `Appliance:2RES1VE61NFA2` beschreibt Statusblock und Stellbefehl). Das Modul fragt per DNS `common.iot.eic.lgthinq.com` und
+  `eic-mclip.lgthinq.com` (rethinks Anleitung nennt `common.lgthinq.com` – vor der Umleitung prüfen). Er war vom 20.06. bis
+  19.12.2026 offline (HA zeigte so lange eingefrorene Werte, ohne „unavailable“); nach dem Neu-Anlernen per LG-App brauchte
+  `smartthinq_sensors` einen Reload des Eintrags, um ihn wieder als online zu sehen.
+- 2026-12-20: **rethink läuft** in CT 124 `rethink` (pve-max2, 192.168.10.56, Docker, `/opt/rethink`, Image per Digest fest, Geheimnisse +
+  eigene CA in `data/` – CA-Schlüssel NICHT verlieren, der Kühlschrank vertraut nach dem Anlernen nur ihr). MQTT-Nutzer `rethink` (HA-Nutzer,
+  nur lokal, Tresor „MQTT rethink“). Verwaltungsseite nur auf 127.0.0.1:44401 im Container. Pi-hole `misc.dnsmasq_lines`: `host-record` für
+  `rethink.niko.de` und `common.lgthinq.com` mit TTL 300 (TTL 0 verträgt das Modul nicht) + `server=/common.lgthinq.com/` (kein AAAA); Sicherung
+  `/etc/pihole/pihole.toml.bak-2026-12-20-rethink`. `common.lgthinq.com` braucht nur das Anlernen, `rethink.niko.de` dauerhaft. Mit simuliertem
+  Kühlschrank geprüft: Tür/Sollwerte/Express per Push in HA, Stellbefehl zurück, `unavailable` bei Abbruch. Anlernen macht das **Küchentablet**
+  (192.168.10.194, `~/rethink-setup/join.sh` + `setup.py`, Dienst `fridge-setup`, wartet auf das Einrichtungs-WLAN; der Pi scannstation steht im
+  2. Stock und erreicht den Kühlschrank nicht). Seit 20.12. 12:09 ist der echte
+  Kühlschrank angelernt (Einrichtungs-WLAN `LG_Smart_Fridge2_open`, offen; Firmware `clip_hna_v2.9.244`) und fragt per DNS nur noch
+  `rethink.niko.de`. Live belegt: Sollwerte, Tür auf/zu, Stellen 5→4→5 °C (~1,5 s). Express am echten Gerät noch NICHT geschaltet.
+  In HA tragen die lokalen Entitäten die alten Namen (`binary_sensor.kuhlschrank_door_open`, `switch.kuhlschrank_express_fridge` = Kühlen,
+  `…_express_mode` = Gefrieren, `sensor.kuhlschrank_{fridge,freezer}_temp` = Template-Helfer auf `number.kuhlschrank_solltemperatur` /
+  `…_gefrierfach_solltemperatur`); die alten Cloud-Entitäten heißen `*_cloud` (eingefroren), `smartthinq_sensors` erst nach ein paar
+  stabilen Tagen entfernen. Stand davor: `research/private/fridge/`. Unbekannte Pakete: `1036`, `1067`, `1031` (Teilenummern); kein `10AF` (Energie) bisher.
+  LG kennt KEINE gemessenen Temperaturen: `fridgeTemp`/`freezerTemp` sind laut LGs Modell-JSON Sollwerte. Das WLAN-Modul ist kein ESP,
+  sondern Realtek RTL8711AM (LCW-007, 6-poliger Stecker 5 V + UART 3,3 V, Debug-UART/SWD offen).
+- 2026-12-20: **Geschirrspüler: alle Funktionen geprüft, Statistik, blaue Farbe.** Das Geräteprofil (`profile.zip`, DeviceDescription/
+  FeatureMapping) nennt alles, was die Maschine kann; in HA waren vier nützliche Entitäten abgeschaltet und sind jetzt an:
+  `sensor.…_start_count` (Lebenszeit-Zähler der Maschine, 1093, Attribute `Last Start`/`Last End` = letzter Lauf),
+  `number.…_start_in` (Startzeit-Vorwahl in s, 0–86400), `switch.…_extra_dry`, `sensor.…_program_end_condition`. Core `31ef106`
+  (main, CT 121): `ha/washes.py` = Tabelle `dish_run` (ein Lauf je Zeile: Beginn/Ende von der Maschine, Programm und Prognose so,
+  wie der Core sie im Lauf sah – nach dem Lauf sagt die Maschine das Programm nicht mehr → sonst das gewählte) und `dish_tabs`
+  (Packung + Zählerstand beim Einfüllen; jeder Start = 1 Tab, auch Vorspülen/Pflege). `dishwasher.stats` (Starts gesamt, 30 Tage,
+  meistes Programm, Ø Energie/Wasser in %, letzter Lauf, Tabs), `start_in_s`; Aktionen `delay` (Sekunden) und `tabs` (Stück);
+  Programme in sinnvoller Reihenfolge, `favorite_001` = „Favorit“. SQLModel hier verlangt Zeiten MIT Zeitzone. Die Zählung aus dem
+  HA-Verlauf (`runs_week`) ist wieder raus. App: `C.water`/`C.ice` (Blau = Geschirrspüler, Start-Knopf, Balken, Auswahlrand),
+  Startkachel 3 breit ganz oben solange `busy` (alles außer ready/inactive), sonst 1 Feld hinter den HA-Kacheln mit dem, was fehlt;
+  Seite: Vorrat (Salz, Klarspüler, Tabs zum Einzählen, Maschinenpflege wählt das Pflegeprogramm), Programm (mit Prognose),
+  Extras, Start (Sofort…8 h), Statistik. An der echten Maschine über den Core belegt (hin und zurück, ohne Start): Extra schalten,
+  Startzeit setzen, Programm wählen – die Prognose ändert sich mit. NICHT belegt: Starten (auch verzögert), Abbrechen, Ein/Aus,
+  die breite Kachel im Lauf, das Fertig-Signal. Nicht auf der Seite (bleibt in HA, alle abgeschaltet): Wasserhärte,
+  Klarspüler-Dosierung, Töne, Innenlicht, Standardprogramm, Trocknungsassistent, Warmwasseranschluss. App-Änderungen NICHT committet.
+  Fallstrick (korrigiert 20.12. mittags): `volume` in `/api/radio` ist bei verbundener Anlage die SONY-Lautstärke (10/31 = 0,32),
+  ohne Steuerkanal der Android-Pegel (voll = 1,0 ist dann RICHTIG). Nach einer App-Installation ist der Steuerkanal weg
+  (`/api/sony` `linked: false`), Bluetooth selbst bleibt an und der Ton läuft. NICHT `volume` „zurückstellen“ (das dämpft Android
+  digital, alles wird leise). Richtig: Radio pausieren, `svc bluetooth disable`, 6 s, `svc bluetooth enable` → die Anlage wählt
+  sich nach ~6 s ein → Sender starten, dann `PUT /api/radio {volume}` (stellt die Anlage, Android wieder voll).
+- 2026-12-20 12:30: **Geschirrspüler: was „langsam“ aussah, ist die Maschine.** Sie meldet einen nachgefüllten Vorrat erst nach dem
+  Schließen der Tür (Tür zu 12:25:10 → Klarspüler „full“ 12:25:12), und `button.…_start` ist bei offener Tür `unavailable`. HA bekommt
+  alles per Push, der Core antwortet in ~0,1 s (Puffer `CACHE_S` 2 s), die App fragt alle 2 s – mit offener Geschirrspüler-Seite jetzt
+  jede Sekunde (`Panel.tick`), und der Start-Knopf heißt bei offener Tür „Tür schließen“ (der Text ist am Gerät noch NICHT gesehen).
+  Belegt: Start über den HA-Knopf (12:31:03, Zähler 1093 → 1094, vom Nutzer) und die breite blaue Kachel im Lauf. Abrufe zählen:
+  `tcpdump -A -i veth121i0` auf pve-max2 (zeigt jedes Paket doppelt); der Core schreibt keine Zugriffslogs, in CT 121 gibt es kein tcpdump.
+- 2026-12-20 12:55: **Kühlschrank-Seite auf Bimbi, alte LG-Integration weg.** `smartthinq_sensors` ist aus HA entfernt (Eintrag, `*_cloud`-Entitäten,
+  Marketplace-Paket: Befehl heißt `marketplace/repository/uninstall {repository: <id>}`). rethink läuft mit **eigenem Treiber**
+  (`/opt/rethink/driver/2RES1VE61NFA2.js` in CT 124, per Bind-Mount über das feste Image; Quelle + Tests `research/private/fridge/driver/`; bei einem
+  neuen Image neu bauen): einzelne Türen (1 = Kühlen, 2 = Gefrieren, vom Schwestermodell übernommen, NICHT geprüft), Frischluftfilter, Smart Learner,
+  Öffnungen, Energie (`10AF`, 36–43 „Wh“ je 15 min – Einheit NICHT gesichert), WLAN, Diagnose (`F014` → `10AB`, Antwort nach ~2,4 s).
+  Die Tastensperre lässt sich von außen nicht schalten (nur lesbar). LGs Diagnose-Bytes sind nicht entschlüsselt: drei laufen als Minutenzähler,
+  gemessene Temperaturen sind bisher nicht darin zu erkennen. Core: `OC_HA_FRIDGE=kuhlschrank` (nur ENV) → `/api/home` liefert `fridge`
+  (`ha/fridge.py`: Werte, Prüfpunkte, Tages-Statistik `fridge_day`, Kühlrippen-Timer `fridge_care`), `POST /api/home/fridge {action:
+  fridge|freezer|switch|air|diagnose|cleaned|months, value}`. App: eine Kachel `fridge` statt zwei HA-Kacheln, Seite `FridgeSheet` in `ui/Cold.kt`
+  (Regler 1:1 am Finger, Wünsche werden sofort gezeigt: `Panel.chill`/`chilled`), Erinnerung `Panel.cooled` einmal je Termin zwischen 9 und 20 Uhr.
+  Foto `research/private/fridge/app/fridge.png` → Gerät `files/dish/fridge.png`. Timer steht auf 6 Monate (fällig 20.06.2027); LG: 1–2× im Jahr, Whirlpool
+  mit Haustieren alle 3–6 Monate. Über die App am echten Kühlschrank belegt: Sollwert ziehen 5→4, Plus zurück auf 5, Express kühlen an/aus, Diagnose,
+  Timer. NICHT gesehen: Ansicht mit offener Tür, fällige Kühlrippen samt Erinnerung, Filter/Express gefrieren über die App.
+  **CT 121 läuft mit kopierten Dateien, NICHT aus GitHub** (nichts committet/gepusht): vor dem nächsten `git pull` dort `git stash -u`, erst wenn
+  der Stand auf main ist. Altes Image: `opencook-core:before-fridge`.
+- 2026-12-20 12:50: **varioSpeed Plus lässt sich im Lauf nur EINschalten:** vom Nutzer um 12:36:57 über die Seite geschaltet → Restzeit
+  4:23 h → 1:10 h, danach ist `switch.…_variospeedplus` bis zum Programmende `unavailable` (der Core meldet dann `on: false,
+  available: false`, obwohl es an ist). Die breite Kachel im Lauf hat dafür einen Knopf „varioSpeed Plus“ (`dish-fast` in `DishTile`,
+  nur solange wählbar und aus, ein Tipp, kein Zurück) – installiert, am Gerät noch NICHT gesehen (im Lauf vom 20.12. war es schon an).
+  Zwei Sitzungen im selben Arbeitsbaum: vor einer Installation `ListAgents` + kurze Nachricht, sonst kappen sich beide die Sony-Verbindung.
+- 2026-12-20 13:45: **Kühlschrank-Messreihe (16 Diagnosen in 70 min):** im `10AB` ändern sich nur drei Minutenzähler (Bytes 36/37 und 45/46 laufen
+  durch, 38/39 läuft in Abschnitten, vielleicht der Kompressor) und Byte 12 (36→37) → keine gemessenen Temperaturen erkennbar. `1018` kommt alle
+  ~15 min von selbst, zwei Werte (209→205; 438, 442, 442, 535, 476), Bedeutung offen. `10AF` gleichmäßig 35–43 je 15 min = hochgerechnet
+  ~3,6 kWh/Tag, falls Wh – für so ein Gerät zu viel, Einheit also vermutlich falsch; nur eine Messsteckdose klärt das. Türzähler live belegt (1-mal, 12 s).
+- 2026-12-20 14:40: **Küchenwaage HOTO QWCFC001 als eigene Kachel** (Bluetooth LE, `Hoto.kt`, `HotoTile`/`HotoSheet`, Kachel-Id `hoto`, Protokoll
+  `docs/protocol/hoto-scale.md`). Bimbi verbindet sich selbst, sobald die Waage an ist (`connectGatt` mit autoConnect auf die bekannte Adresse; eine
+  Suche ginge nicht, Standort ist auf Bimbi aus → LE-Scan liefert still nichts). Braucht den 12-Byte-Token aus der Xiaomi-Cloud (Prefs
+  `hoto_mac`/`hoto_token`, gesetzt per `am start … --es hoto_mac … --es hoto_token …`, Quelle `research/private/xiaomi_token.md`); neu koppeln in Mi Home
+  ändert ihn. AES-CCM von Hand (Android 10 hat keins). Live belegt: Anmeldung, Gewicht in 0,1 g, Bestätigung einer Nullstellung.
+  Nicht Teil des geführten Kochens und nicht in HA. App-Änderungen NICHT committet.
+- 2026-12-20 15:15: **Küchenwaage ausgebaut** (`Weighing.kt` = Logik + Tests, `ui/Weigh.kt` = Seite, immer dunkel über `SLATE`; `Target`/`glass`/`Sheet`
+  nehmen dafür ein eigenes Theme `own`). Einschalten der Waage öffnet die Seite sofort und weckt den Bildschirm (`Panel.scaleAwake`, nicht im
+  geführten Kochen, nicht bei ausgeblendeter Kachel); 60 s nach dem Einschlafen geht sie wieder zu. Wiegen: Dazu/Abziehen mit Summe (übersteht Neustarts;
+  nimmt man das Gewogene herunter, stellt die App die leere Waage selbst auf 0), Zielgewicht (auch per Drehknopf, Ton beim Erreichen), Einheit folgt dem
+  Knopf der Waage. Kaffee: Verhältnis, Zeit ab dem ersten Wasser, g/s. Stückzahl. Die Waage schläft nach 180 s und wacht bei 0 auf → „weiter bei X g“
+  rechnet die App dazu (60 min angeboten). Wachhalten: Anfrage `04` alle 10 s, solange die Seite offen ist und sich in 10 min etwas bewegt hat.
+  Ansehen ohne Waage: `am start … --ei hoto_show 5234` (schreibt `hoto_last/left/items` in die Prefs, danach löschen). Am Gerät nur so gesehen;
+  an der echten Waage NICHT belegt: automatisches Öffnen, ob `04` den Standby wirklich verhindert, Einheit, Summe, Kaffee. App NICHT committet.
+- 2026-12-20 16:30: **Küchenwaage: schneller verbunden, Anthrazit.** Ursache der Wartezeit war `autoConnect = true` (Android lauscht dann
+  nur 30 ms je 1,28 s). Jetzt direkter Verbindungsaufbau (30 ms je 60 ms, im HCI-Mitschnitt bestätigt), solange der Bildschirm wach
+  ist (`Hoto.near`), sonst sparsam; Ton und WLAN dabei ohne Verluste gemessen. Danach noch ~3 s Anmeldung. Die echte Zeit vom Einschalten
+  der Waage bis zur Seite ist mit der neuen Fassung NICHT gemessen. `SLATE` = neutrales mattes Anthrazit (Kachel `0xFF565A5E`, Seite
+  `0xFF3A3D41`) statt fast schwarz. Vom Nutzer an der Waage bedient: Seite öffnet sich selbst, Nullstellen, ein Posten in der Summe. Ob `04` den
+  Standby verhindert, bleibt offen: beide Male ging sie ~175 s nach dem letzten Befehl aus, da war die Abfrage schon gestoppt.
+  HCI-Mitschnitt ohne Einstellung: `dumpsys bluetooth_manager` enthält BTSNOOP (zlib, nur Kopfdaten, letzte Minuten).
+  Alle oben als „NICHT committet“ genannten App-, Core- und HA-Änderungen sind seit heute auf `feat/c3os-serial-driver` committet, aber
+  nicht gepusht: GitHub main, CT 121 (kopierte Dateien) und die HA-Installation sind unverändert.
