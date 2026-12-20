@@ -88,6 +88,7 @@ def test_writable_routes_only_touch_local_data(tmp_path: Path) -> None:
         ("/api/control/message", "DELETE"),
         ("/api/home/press", "POST"),
         ("/api/home/dishwasher", "POST"),
+        ("/api/home/fridge", "POST"),
         ("/api/home/media", "POST"),
         ("/api/home/shopping", "POST"),
         ("/api/home/notify", "POST"),

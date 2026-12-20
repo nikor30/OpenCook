@@ -18,6 +18,7 @@ from typing import Any
 import httpx
 from pydantic import BaseModel
 
+from opencook.ha.fridge import Fridge, FridgeStore, fridge, fridge_entities
 from opencook.ha.washes import WashStats, WashStore
 from opencook.settings import DeviceSettings
 
@@ -329,6 +330,7 @@ class HomeView(BaseModel):
     # Light in the room in lux, when a sensor is chosen and reports a number.
     lux: float | None = None
     dishwasher: Dishwasher | None = None
+    fridge: Fridge | None = None
 
 
 class EntityOption(BaseModel):
@@ -585,12 +587,14 @@ class HomeAssistant:
         today: Callable[[], date] = date.today,
         now: Callable[[], datetime] = lambda: datetime.now(UTC),
         washes: WashStore | None = None,
+        fridges: FridgeStore | None = None,
     ) -> None:
         self._client = httpx.AsyncClient(timeout=4.0, transport=transport)
         self._today = today
         self._now = now
         self._cache: tuple[float, tuple[str, ...], HomeView] | None = None
         self._washes = washes
+        self._fridges = fridges
         self._named: tuple[str, str | None, str | None] | None = None  # entity, brand, model
         # What the run in progress is, and the end of the last run kept (see _watch).
         self._running: tuple[str | None, int | None, int | None] | None = None
@@ -615,6 +619,7 @@ class HomeAssistant:
             settings.ha_shopping,
             settings.ha_lux,
             settings.ha_dishwasher,
+            settings.ha_fridge,
         )
         if self._cache and self._cache[1] == key and time.monotonic() - self._cache[0] < CACHE_S:
             return self._cache[2]
@@ -641,6 +646,10 @@ class HomeAssistant:
             machine = dishwasher_entities(settings.ha_dishwasher)
             washing = dict(
                 zip(machine, await asyncio.gather(*(one(e) for e in machine.values())), strict=True)
+            )
+            cold = fridge_entities(settings.ha_fridge)
+            cooling = dict(
+                zip(cold, await asyncio.gather(*(one(e) for e in cold.values())), strict=True)
             )
             tiles = [
                 tile(e, self._today())
@@ -674,6 +683,7 @@ class HomeAssistant:
             shopping=bool(settings.ha_shopping),
             lux=_lux(light["state"]) if light else None,
             dishwasher=page,
+            fridge=fridge(cooling, self._fridges, self._today(), self._now()) if cold else None,
         )
 
     async def _dish_name(self, settings: DeviceSettings) -> tuple[str | None, str | None]:
@@ -732,6 +742,13 @@ class HomeAssistant:
         )
         counter.raise_for_status()
         self._washes.refill(pack, int(float(counter.json()["state"])))
+        self._cache = None
+
+    def clean_coils(self, months: int | None) -> None:
+        """The fridge's coils were cleaned today, or with [months] only the interval changes."""
+        if self._fridges is None:
+            raise LookupError("no place to keep it")
+        self._fridges.clean(self._today(), months)
         self._cache = None
 
     async def number(self, settings: DeviceSettings, entity_id: str, value: int) -> None:

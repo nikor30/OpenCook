@@ -17,6 +17,7 @@ from opencook.ha.client import (
     HomeView,
     dishwasher_entities,
 )
+from opencook.ha.fridge import CLEAN_MONTHS, SWITCHES, Fridge, fridge_entities
 from opencook.settings import ENTITY_PATTERN, DeviceSettings
 
 
@@ -28,6 +29,12 @@ class Wash(BaseModel):
     action: Literal["start", "abort", "power", "program", "option", "delay", "tabs"]
     # The program, which option to switch, seconds until the start, or the tabs in a new pack.
     value: str = Field(default="", max_length=200)
+
+
+class Chill(BaseModel):
+    action: Literal["fridge", "freezer", "switch", "air", "diagnose", "cleaned", "months"]
+    # Degrees, which switch, the filter's mode, or the months between two cleanings.
+    value: str = Field(default="", max_length=40)
 
 
 class Notify(BaseModel):
@@ -98,6 +105,37 @@ def make_router(
                 )
         except (httpx.HTTPError, LookupError, ValueError) as err:
             raise HTTPException(502, "Der Geschirrspüler hat das nicht angenommen.") from err
+        return Response(status_code=204)
+
+    @router.post("/fridge", status_code=204)
+    async def chill(body: Chill) -> Response:
+        current = settings()
+        parts = fridge_entities(current.ha_fridge)
+        if not parts:
+            raise HTTPException(409, "Es ist kein Kühlschrank eingerichtet.")
+        amount = int(body.value) if body.value.lstrip("-").isdecimal() else None
+        low, high = {
+            "fridge": Fridge().fridge_range,
+            "freezer": Fridge().freezer_range,
+            "months": (min(CLEAN_MONTHS), max(CLEAN_MONTHS)),
+        }.get(body.action, (0, 0))
+        if low != high and (amount is None or not low <= amount <= high):
+            raise HTTPException(422, "Diese Zahl passt nicht.")
+        if body.action == "switch" and body.value not in SWITCHES:
+            raise HTTPException(422, "Diesen Schalter gibt es nicht.")
+        try:
+            if body.action in ("fridge", "freezer") and amount is not None:
+                await ha.number(current, parts[body.action], amount)
+            elif body.action in ("cleaned", "months"):
+                ha.clean_coils(amount if body.action == "months" else None)
+            elif body.action == "air":
+                await ha.select(current, parts["air"], body.value)
+            else:  # a button to press or a switch to flip
+                await ha.press(
+                    current, parts[body.value if body.action == "switch" else "diagnose"]
+                )
+        except (httpx.HTTPError, LookupError) as err:
+            raise HTTPException(502, "Der Kühlschrank hat das nicht angenommen.") from err
         return Response(status_code=204)
 
     @router.post("/media", status_code=204)
