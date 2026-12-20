@@ -85,6 +85,14 @@
       "tare": {
         "name": "Waage auf null"
       }
+    },
+    "media_player": {
+      "radio": {
+        "name": "Radio"
+      },
+      "hifi": {
+        "name": "Anlage"
+      }
     }
   },
   "selector": {
@@ -166,6 +174,36 @@
         "duration": {
           "name": "Dauer",
           "description": "Sekunden, bis sie verschwindet."
+        }
+      }
+    },
+    "hifi": {
+      "name": "Anlage einstellen",
+      "description": "Wofür der Mediaplayer der Anlage keinen Knopf hat: Sender speichern und tauschen, die eigene Klangkurve, weites Stereo, Schlummern und den Suchlauf.",
+      "fields": {
+        "store": {
+          "name": "Auf Platz speichern",
+          "description": "Speichert den laufenden Sender auf diesen Platz (1–20). Was dort lag, ist weg."
+        },
+        "swap": {
+          "name": "Plätze tauschen",
+          "description": "Zwei Plätze, z. B. [2, 5]. Die Anlage springt dabei durch beide Sender und braucht einen freien Platz."
+        },
+        "curve": {
+          "name": "Eigene Kurve",
+          "description": "Fünf Stufen von -10 bis 10 für 100 Hz, 330 Hz, 1 kHz, 3,3 kHz und 10 kHz; zu hören mit dem Klang „Eigener“."
+        },
+        "wide": {
+          "name": "Weites Stereo",
+          "description": "An oder aus."
+        },
+        "sleep": {
+          "name": "Schlummern",
+          "description": "Minuten, bis sich die Anlage selbst ausschaltet, in Zehnern bis 90; 0 lässt sie an."
+        },
+        "key": {
+          "name": "Suchlauf",
+          "description": "Der Tuner sucht den nächsten Sender aufwärts oder abwärts."
         }
       }
     }

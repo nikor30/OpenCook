@@ -16,10 +16,10 @@ from homeassistant.exceptions import ServiceValidationError
 from homeassistant.helpers import config_validation as cv
 from homeassistant.helpers.typing import ConfigType
 
-from .const import DOMAIN, SOURCE
+from .const import DOMAIN, HIFI_PATH, SOURCE
 from .coordinator import OpenCookConfigEntry, OpenCookCoordinator
 
-PLATFORMS = [Platform.BINARY_SENSOR, Platform.BUTTON, Platform.SENSOR]
+PLATFORMS = [Platform.BINARY_SENSOR, Platform.BUTTON, Platform.MEDIA_PLAYER, Platform.SENSOR]
 CONFIG_SCHEMA = cv.config_entry_only_config_schema(DOMAIN)
 
 # The cooker's own levels: 0.5 to 10 in half steps. The core counts those half steps.
@@ -33,12 +33,28 @@ DURATION = vol.All(cv.positive_time_period, lambda period: int(period.total_seco
 START_SCHEMA = vol.Schema(
     {
         vol.Required("duration"): DURATION,
-        vol.Optional("mode", default="manual"): vol.In(["manual", "keep_warm", "knead", "whisk", "gentle"]),
+        vol.Optional("mode", default="manual"): vol.In(
+            ["manual", "keep_warm", "knead", "whisk", "gentle"]
+        ),
         vol.Optional("name"): cv.string,
         **RUN_FIELDS,
     }
 )
 ADJUST_SCHEMA = vol.Schema({vol.Optional("duration"): DURATION, **RUN_FIELDS})
+HIFI_SCHEMA = vol.Schema(
+    {
+        vol.Optional("store"): vol.All(vol.Coerce(int), vol.Range(min=1, max=20)),
+        vol.Optional("swap"): vol.All(cv.ensure_list, [vol.Coerce(int)], vol.Length(min=2, max=2)),
+        vol.Optional("curve"): vol.All(
+            cv.ensure_list,
+            [vol.All(vol.Coerce(int), vol.Range(min=-10, max=10))],
+            vol.Length(min=5, max=5),
+        ),
+        vol.Optional("wide"): cv.boolean,
+        vol.Optional("sleep"): vol.All(vol.Coerce(int), vol.Range(min=0, max=90)),
+        vol.Optional("key"): vol.In(["seek_up", "seek_down"]),
+    }
+)
 MESSAGE_SCHEMA = vol.Schema(
     {
         vol.Required("message"): cv.string,
@@ -82,10 +98,14 @@ async def async_setup(hass: HomeAssistant, config: ConfigType) -> bool:
             body["title"] = call.data["title"]
         await cooker().call("/message", body)
 
+    async def hifi(call: ServiceCall) -> None:
+        await cooker().call("", dict(call.data), "PUT", HIFI_PATH)
+
     register = hass.services.async_register
     register(DOMAIN, "start", start, START_SCHEMA, supports_response=SupportsResponse.OPTIONAL)
     register(DOMAIN, "adjust", adjust, ADJUST_SCHEMA, supports_response=SupportsResponse.OPTIONAL)
     register(DOMAIN, "show_message", show_message, MESSAGE_SCHEMA)
+    register(DOMAIN, "hifi", hifi, HIFI_SCHEMA)
     return True
 
 

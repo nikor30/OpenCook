@@ -85,6 +85,14 @@
       "tare": {
         "name": "Tare scale"
       }
+    },
+    "media_player": {
+      "radio": {
+        "name": "Radio"
+      },
+      "hifi": {
+        "name": "Hi-fi"
+      }
     }
   },
   "selector": {
@@ -166,6 +174,36 @@
         "duration": {
           "name": "Duration",
           "description": "Seconds until it disappears."
+        }
+      }
+    },
+    "hifi": {
+      "name": "Set the hi-fi",
+      "description": "What the hi-fi's media player has no button for: storing and swapping stations, the equalizer's own curve, wide stereo, the sleep timer and the tuner's search.",
+      "fields": {
+        "store": {
+          "name": "Store on place",
+          "description": "Stores the station that plays on this place (1–20). What was there is gone."
+        },
+        "swap": {
+          "name": "Swap places",
+          "description": "Two places, e.g. [2, 5]. The hi-fi hops through both stations and needs one free place."
+        },
+        "curve": {
+          "name": "Own curve",
+          "description": "Five levels from -10 to 10 for 100 Hz, 330 Hz, 1 kHz, 3.3 kHz and 10 kHz; heard with the sound mode \"Eigener\"."
+        },
+        "wide": {
+          "name": "Wide stereo",
+          "description": "On or off."
+        },
+        "sleep": {
+          "name": "Sleep timer",
+          "description": "Minutes until the hi-fi switches itself off, in tens up to 90; 0 leaves it on."
+        },
+        "key": {
+          "name": "Search",
+          "description": "The tuner searches the next station up or down."
         }
       }
     }

@@ -49,3 +49,24 @@ show_message:
       default: 30
       selector:
         number: { min: 3, max: 600, unit_of_measurement: s }
+hifi:
+  fields:
+    store:
+      selector:
+        number: { min: 1, max: 20 }
+    swap:
+      selector:
+        object:
+    curve:
+      selector:
+        object:
+    wide:
+      selector:
+        boolean:
+    sleep:
+      selector:
+        number: { min: 0, max: 90, step: 10, unit_of_measurement: min }
+    key:
+      selector:
+        select:
+          options: [seek_up, seek_down]

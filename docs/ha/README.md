@@ -32,6 +32,8 @@ Danach: Einstellungen → Geräte & Dienste → Integration hinzufügen → **Op
 | Temperatur, Gewicht, Drehzahl | Sensoren | Topftemperatur, Waage (g), Messer (U/min) – nur mit serieller Brücke |
 | Wartet auf Bestätigung | Binärsensor | an, solange ein Start aus der Ferne am Gerät bestätigt werden muss |
 | Stopp, Pause, Fortsetzen, Waage auf null | Knöpfe | nur mit serieller Brücke verfügbar |
+| Radio | Mediaplayer | nur wenn die Integration direkt auf die App am Gerät zeigt (siehe „Radio“) |
+| Anlage | Mediaplayer | die Stereoanlage, die das Gerät über Bluetooth steuert (siehe „Anlage“) |
 | Rezept-ID, Modus, Fehlercode, Online | Diagnose | |
 
 „Nicht erreichbar“ heißt: Das Gerät ist im Standby aus dem WLAN gegangen. Die Entitäten werden nur
@@ -68,6 +70,51 @@ script:
         data:
           message: "Bitte am Kochroboter bestätigen (Deckel zu?)."
 ```
+
+## Radio
+
+Zeigt die Integration direkt auf die App am Gerät (`http://<gerät>:8080`), gibt es den Mediaplayer
+**Radio**: ein/aus, Sender als Quelle, Lautstärke, nächster/voriger Sender, dazu der laufende Titel.
+Das Radio gehorcht sofort – anders als Heizung und Messer braucht es keine Bestätigung am Gerät.
+„Ein“ ohne Sender spielt den zuletzt gehörten.
+
+```yaml
+- action: media_player.select_source
+  target: { entity_id: media_player.opencook_radio }
+  data: { source: "hr3" }
+- action: media_player.volume_set
+  target: { entity_id: media_player.opencook_radio }
+  data: { volume_level: 0.4 }
+```
+
+Der Klangmodus des Mediaplayers ist die **Ausgabe**: „Gerät“ (eigener Lautsprecher) oder der gekoppelte
+Bluetooth-Lautsprecher (z. B. „Sony“, wird beim Einschalten des Radios geweckt).
+
+Dahinter steht `GET /api/radio` und `PUT /api/radio` mit `station`, `playing`, `volume` (0–1), `skip` (±1)
+oder `output` (`local`/`bluetooth`). Ein aus der Ferne gestartetes Radio geht wie jedes andere nach 45 Minuten ohne
+Anwesenheit in der Küche wieder aus.
+
+## Anlage (Sony)
+
+Steuert die App die Stereoanlage über Bluetooth (siehe `docs/protocol/sony-tandem.md`), gibt es den Mediaplayer
+**Anlage**: ein/aus („ein“ weckt sie aus der Bereitschaft), Lautstärke in den 31 Stufen der Anlage, Quelle
+(Radio = Bimbis Ton, DAB, FM, CD, USB, AUX und die gespeicherten Sender des laufenden Tuners als „DAB · BAYERN 3“),
+Klang (ClearAudio+ oder eine Equalizer-Vorgabe), Sender/Titel vor und zurück, laufender Sender und Text.
+Schlafend ist die Anlage „aus“; dann erreicht sie nur „ein“.
+
+Alles Weitere geht über den Dienst `opencook.hifi`:
+
+```yaml
+- action: opencook.hifi
+  data: { sleep: 30 }            # Schlummern in Minuten, 0 = aus
+- action: opencook.hifi
+  data: { curve: [2, 0, -1, 0, 3] }   # eigene Kurve, 100 Hz … 10 kHz, je −10 … 10
+- action: opencook.hifi
+  data: { swap: [2, 5] }         # Speicherplätze tauschen (hörbar, ~10 s)
+```
+
+Dazu `store` (laufenden Sender auf Platz 1–20 speichern), `wide` (weites Stereo) und `key` (`seek_up`/`seek_down`).
+Dahinter steht `GET /api/sony` und `PUT /api/sony`.
 
 ## Home Assistant auf dem Standby-Bildschirm
 
