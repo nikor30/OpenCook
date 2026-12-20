@@ -29,6 +29,7 @@ from opencook.api.cooking import CookController, make_router
 from opencook.db import make_engine
 from opencook.drivers.base import CookerControl, CookerReader, CookerState
 from opencook.ha.client import HomeAssistant
+from opencook.ha.washes import WashStore
 from opencook.history import HistoryStore, SessionTracker, Stats
 from opencook.recipes import mealie
 from opencook.recipes.store import RecipeStore
@@ -144,11 +145,13 @@ def create_app(
     mealie_transport: httpx.AsyncBaseTransport | None = None,
     panel_hosts: set[str] | None = None,
 ) -> FastAPI:
+    washes = None
     if store is None or recipes is None:
         db_path = os.environ.get("OC_DB_PATH")
         engine = make_engine(Path(db_path) if db_path else None)
         store = store or HistoryStore(engine)
         recipes = recipes or RecipeStore(engine)
+        washes = WashStore(engine)
     settings_store = settings_store or SettingsStore.from_env()
     timezone = ZoneInfo(os.environ.get("OC_TIMEZONE", "Europe/Berlin"))
 
@@ -164,7 +167,7 @@ def create_app(
     cook = CookController(recipes)
     poller.listeners.append(cook.on_state)
     poller.history_view = cook.history_name
-    ha = HomeAssistant(ha_transport)
+    ha = HomeAssistant(ha_transport, washes=washes)
     # Besides the cooker itself, hosts that count as its screen (e.g. 127.0.0.1 for development).
     env_panels = os.environ.get("OC_PANEL_HOSTS", "").split(",")
     extra_panels = (

@@ -25,8 +25,9 @@ class Press(BaseModel):
 
 
 class Wash(BaseModel):
-    action: Literal["start", "abort", "power", "program", "option"]
-    value: str = Field(default="", max_length=200)  # the program, or which option to switch
+    action: Literal["start", "abort", "power", "program", "option", "delay", "tabs"]
+    # The program, which option to switch, seconds until the start, or the tabs in a new pack.
+    value: str = Field(default="", max_length=200)
 
 
 class Notify(BaseModel):
@@ -79,14 +80,23 @@ def make_router(
             raise HTTPException(409, "Es ist kein Geschirrspüler eingerichtet.")
         if body.action == "option" and body.value not in DISHWASHER_OPTIONS:
             raise HTTPException(422, "Diese Option gibt es nicht.")
+        amount = int(body.value) if body.value.isdecimal() else -1
+        if body.action in ("delay", "tabs") and not (
+            0 <= amount <= 86400 if body.action == "delay" else 1 <= amount <= 500
+        ):
+            raise HTTPException(422, "Diese Zahl passt nicht.")
         try:
             if body.action == "program":
                 await ha.select(current, parts["selected"], body.value)
+            elif body.action == "delay":
+                await ha.number(current, parts["delay"], amount)
+            elif body.action == "tabs":
+                await ha.refill(current, amount)
             else:  # a button to press or a switch to flip
                 await ha.press(
                     current, parts[body.value if body.action == "option" else body.action]
                 )
-        except httpx.HTTPError as err:
+        except (httpx.HTTPError, LookupError, ValueError) as err:
             raise HTTPException(502, "Der Geschirrspüler hat das nicht angenommen.") from err
         return Response(status_code=204)
 

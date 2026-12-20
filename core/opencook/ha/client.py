@@ -11,13 +11,14 @@ import asyncio
 import contextlib
 import re
 import time
-from collections.abc import Callable, Iterable
-from datetime import UTC, date, datetime, timedelta
+from collections.abc import Callable
+from datetime import UTC, date, datetime
 from typing import Any
 
 import httpx
 from pydantic import BaseModel
 
+from opencook.ha.washes import WashStats, WashStore
 from opencook.settings import DeviceSettings
 
 CACHE_S = 2.0
@@ -182,15 +183,17 @@ STATES_DE = {
     "below_horizon": "Nacht",
 }
 # Home Connect programs, by what follows "_program_" in the option
+# In the order the page offers them: every day first, the care program last.
 PROGRAMS_DE = {
     "eco50": "Eco 50°",
     "auto2": "Auto 45–65°",
     "intensiv70": "Intensiv 70°",
-    "glas40": "Glas 40°",
-    "quick45": "Schnell 45°",
     "quick65": "1 Stunde 65°",
+    "quick45": "Schnell 45°",
+    "glas40": "Glas 40°",
     "nightwash": "Leise",
     "prerinse": "Vorspülen",
+    "favorite_001": "Favorit",
     "machinecare": "Maschinenpflege",
 }
 PHASES_DE = {
@@ -217,6 +220,8 @@ DISHWASHER = {
     "energy": "sensor.{}_energy_forecast",
     "water": "sensor.{}_water_forecast",
     "care": "sensor.{}_machinecare_remaining_runs",
+    "starts": "sensor.{}_start_count",  # with when the last run began and ended
+    "delay": "number.{}_start_in",
 }
 # Extras that can be switched on for the next run: part → name; the entity is switch.{}_<part>.
 DISHWASHER_OPTIONS = {
@@ -225,6 +230,7 @@ DISHWASHER_OPTIONS = {
     "intensiv_zone": "Intensivzone",
     "hygiene_plus": "Hygiene Plus",
     "silence_on_demand": "Leise auf Abruf",
+    "extra_dry": "Extra trocken",
 }
 SUPPLIES = {"salt": "Salz", "rinse_aid": "Klarspüler"}
 SUPPLY_DE = {"full": "Genug", "nearly_empty": "Fast leer", "empty": "Leer"}
@@ -234,7 +240,6 @@ DISHWASHER_PROBLEMS = {
     "water_heater_calcified": "Entkalken",
     "machine_care": "Maschinenpflege fällig",
 }
-FACTS_S = 600.0  # brand, model and the week's starts change slowly
 ACTIVE_STATES = {"on", "open", "opening", "unlocked", "home", "playing", "active", "heating"}
 WEEKDAYS = ["Mo.", "Di.", "Mi.", "Do.", "Fr.", "Sa.", "So."]
 
@@ -304,7 +309,8 @@ class Dishwasher(BaseModel):
     care_in: int | None = None  # runs until the machine asks for its care program
     brand: str | None = None  # as Home Assistant knows the device
     model: str | None = None
-    runs_week: int | None = None  # starts in the last seven days
+    start_in_s: int | None = None  # the next start waits this long; None: cannot be set
+    stats: WashStats | None = None
 
 
 class HomeView(BaseModel):
@@ -467,6 +473,7 @@ def dishwasher(parts: dict[str, dict[str, Any]]) -> Dishwasher | None:
     remaining = parts.get("remaining", {})
     unit = (remaining.get("attributes") or {}).get("unit_of_measurement")
     progress = _number(state("progress"))
+    order = list(PROGRAMS_DE.values())
     return Dishwasher(
         state=now,
         text=_label(now),
@@ -479,7 +486,10 @@ def dishwasher(parts: dict[str, dict[str, Any]]) -> Dishwasher | None:
         can_start=str(parts.get("start", {}).get("state")) != "unavailable" and not running,
         can_abort=str(parts.get("abort", {}).get("state")) != "unavailable" and running,
         selected=state("selected"),
-        programs=[Choice(id=str(o), name=_label(str(o))) for o in chosen.get("options") or []]
+        programs=sorted(
+            (Choice(id=str(o), name=_label(str(o))) for o in chosen.get("options") or []),
+            key=lambda c: order.index(c.name) if c.name in order else len(order),
+        )
         if state("selected")
         else [],
         options=[
@@ -496,19 +506,8 @@ def dishwasher(parts: dict[str, dict[str, Any]]) -> Dishwasher | None:
         energy=whole("energy"),
         water=whole("water"),
         care_in=whole("care"),
+        start_in_s=whole("delay"),
     )
-
-
-def runs(states: Iterable[str]) -> int:
-    """How often the dishwasher started, from its states in order of time."""
-    count, before = 0, ""
-    for state in states:
-        if state in ("unavailable", "unknown"):  # a lost connection is no new start
-            continue
-        if state == "run" and before not in ("run", "pause"):
-            count += 1
-        before = state
-    return count
 
 
 def dishwasher_entities(prefix: str) -> dict[str, str]:
@@ -585,12 +584,17 @@ class HomeAssistant:
         transport: httpx.AsyncBaseTransport | None = None,
         today: Callable[[], date] = date.today,
         now: Callable[[], datetime] = lambda: datetime.now(UTC),
+        washes: WashStore | None = None,
     ) -> None:
         self._client = httpx.AsyncClient(timeout=4.0, transport=transport)
         self._today = today
         self._now = now
         self._cache: tuple[float, tuple[str, ...], HomeView] | None = None
-        self._facts: tuple[float, str, tuple[str | None, str | None, int | None]] | None = None
+        self._washes = washes
+        self._named: tuple[str, str | None, str | None] | None = None  # entity, brand, model
+        # What the run in progress is, and the end of the last run kept (see _watch).
+        self._running: tuple[str | None, int | None, int | None] | None = None
+        self._kept: datetime | None = None
 
     async def close(self) -> None:
         await self._client.aclose()
@@ -656,7 +660,8 @@ class HomeAssistant:
             return HomeView(configured=True, error="Home Assistant nicht erreichbar")
         page = dishwasher(washing)
         if page:
-            page.brand, page.model, page.runs_week = await self._dish_facts(settings)
+            page.brand, page.model = await self._dish_name(settings)
+            self._watch(washing, page)
         weather = next((t for t in tiles if t.domain == "weather"), None)
         return HomeView(
             configured=True,
@@ -671,14 +676,11 @@ class HomeAssistant:
             dishwasher=page,
         )
 
-    async def _dish_facts(
-        self, settings: DeviceSettings
-    ) -> tuple[str | None, str | None, int | None]:
-        """Brand, model and the starts in seven days of the dishwasher; None for what is unknown."""
+    async def _dish_name(self, settings: DeviceSettings) -> tuple[str | None, str | None]:
+        """Brand and model of the dishwasher as Home Assistant knows them; asked once."""
         state = DISHWASHER["state"].format(settings.ha_dishwasher)
-        if self._facts and self._facts[1] == state and time.monotonic() - self._facts[0] < FACTS_S:
-            return self._facts[2]
-        brand = model = week = None
+        if self._named and self._named[0] == state:
+            return self._named[1:]
         try:
             template = "|".join(
                 f"{{{{ device_attr('{state}', '{attr}') }}}}"
@@ -691,25 +693,56 @@ class HomeAssistant:
             )
             named.raise_for_status()
             brand, model = (None if t in ("", "None") else t for t in named.text.split("|"))
-            # shortcut: counts what Home Assistant's recorder still holds (10 days by default),
-            # a longer statistic needs a table of its own in the core.
-            now = self._now()
-            history = await self._client.get(
-                f"{settings.ha_url}/api/history/period/{(now - timedelta(days=7)).isoformat()}",
-                headers=self._headers(settings),
-                params={
-                    "end_time": now.isoformat(),
-                    "filter_entity_id": state,
-                    "minimal_response": "",
-                    "no_attributes": "",
-                },
-            )
-            history.raise_for_status()
-            week = runs(str(s.get("state")) for entity in history.json() for s in entity)
-        except (httpx.HTTPError, ValueError, AttributeError):
-            pass  # the page works without them
-        self._facts = (time.monotonic(), state, (brand, model, week))
-        return self._facts[2]
+        except (httpx.HTTPError, ValueError):
+            return None, None  # the page works without them; asked again next time
+        self._named = (state, brand, model)
+        return brand, model
+
+    def _watch(self, parts: dict[str, dict[str, Any]], page: Dishwasher) -> None:
+        """Keep the run the machine has just finished, and say how it has been used."""
+        if self._washes is None:
+            return
+        active = str(parts.get("active", {}).get("state"))
+        if page.state in ("run", "pause") and active not in ("unknown", "unavailable", "None"):
+            # after the run the machine no longer says which program it was
+            self._running = (active, page.energy, page.water)
+        counter = parts.get("starts", {})
+        attrs = counter.get("attributes") or {}
+        with contextlib.suppress(KeyError, TypeError, ValueError):
+            start = datetime.fromisoformat(attrs["Last Start"])
+            end = datetime.fromisoformat(attrs["Last End"])
+            if end > start and end != self._kept:
+                seen = self._running or (page.selected, page.energy, page.water)
+                self._washes.record(start, end, *seen)
+                self._kept, self._running = end, None
+        starts = None
+        with contextlib.suppress(TypeError, ValueError):
+            starts = int(float(counter.get("state")))  # type: ignore[arg-type]
+        page.stats = self._washes.stats(self._now(), starts)
+        if page.stats.favourite:
+            page.stats.favourite = _label(page.stats.favourite)
+
+    async def refill(self, settings: DeviceSettings, pack: int) -> None:
+        """A new pack of [pack] tabs: count down from the machine's start counter as it is now."""
+        if self._washes is None:
+            raise LookupError("no place to keep it")
+        counter = await self._client.get(
+            f"{settings.ha_url}/api/states/{DISHWASHER['starts'].format(settings.ha_dishwasher)}",
+            headers=self._headers(settings),
+        )
+        counter.raise_for_status()
+        self._washes.refill(pack, int(float(counter.json()["state"])))
+        self._cache = None
+
+    async def number(self, settings: DeviceSettings, entity_id: str, value: int) -> None:
+        """Set a number entity. The caller checks the entity and the range."""
+        response = await self._client.post(
+            f"{settings.ha_url}/api/services/number/set_value",
+            headers=self._headers(settings),
+            json={"entity_id": entity_id, "value": value},
+        )
+        response.raise_for_status()
+        self._cache = None
 
     async def media(
         self, settings: DeviceSettings, entity_id: str, action: str, volume: float | None

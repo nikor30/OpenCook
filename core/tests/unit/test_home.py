@@ -1,13 +1,15 @@
 """Home Assistant on the standby screen, against a fake Home Assistant."""
 
 import json
-from datetime import UTC, date, datetime
+from datetime import UTC, date, datetime, timedelta
 from pathlib import Path
 
 import httpx
+import pytest
 from fastapi.testclient import TestClient
 
 from opencook.api.app import create_app
+from opencook.db import make_engine
 from opencook.ha.client import (
     Dishwasher,
     Door,
@@ -15,9 +17,9 @@ from opencook.ha.client import (
     dishwasher,
     door,
     present,
-    runs,
     tile,
 )
+from opencook.ha.washes import WashStats, WashStore
 from opencook.settings import DeviceSettings, SettingsStore
 
 FAKE_HA_KEY = "x" * 40  # obviously fake access token
@@ -212,13 +214,17 @@ def test_the_dishwasher_is_one_page_and_takes_commands(tmp_path: Path) -> None:
                 {"action": "option", "value": "half_load"},
                 {"action": "start"},
                 {"action": "option", "value": "self_destruct"},
+                {"action": "delay", "value": "7200"},
+                {"action": "delay", "value": "soon"},
+                {"action": "tabs", "value": "0"},
+                {"action": "tabs", "value": "60"},  # the fake home has no start counter
             )
         ]
     with make(tmp_path, FakeHA()) as c:
         unset = c.post("/api/home/dishwasher", json={"action": "start"}).status_code
 
     assert shown is None  # the fake home has no such machine
-    assert (codes, unset) == ([204, 204, 204, 422], 409)
+    assert (codes, unset) == ([204, 204, 204, 422, 204, 422, 422, 502], 409)
     assert [(path, body) for _, path, body in ha.calls] == [
         (
             "/api/services/select/select_option",
@@ -226,14 +232,65 @@ def test_the_dishwasher_is_one_page_and_takes_commands(tmp_path: Path) -> None:
         ),
         ("/api/services/homeassistant/toggle", {"entity_id": "switch.spueler_half_load"}),
         ("/api/services/button/press", {"entity_id": "button.spueler_start"}),
+        ("/api/services/number/set_value", {"entity_id": "number.spueler_start_in", "value": 7200}),
     ]
 
 
-def test_a_start_is_counted_once() -> None:
-    assert runs([]) == 0
-    assert runs(["run", "finished", "ready", "delayedstart", "run", "finished"]) == 2
-    # a pause and a lost connection are the same run going on
-    assert runs(["ready", "run", "pause", "run", "unavailable", "unknown", "run", "inactive"]) == 1
+def test_a_finished_run_is_kept_and_a_new_pack_counts_down(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    eco = "dishcare_dishwasher_program_eco50"
+    run = {"Last Start": "2026-12-19T19:01:21+00:00", "Last End": "2026-12-19T23:37:14+00:00"}
+    machine = {
+        "sensor.wasch_operation_state": {"state": "ready"},
+        "sensor.wasch_start_count": {"state": "1093", "attributes": run},
+        "sensor.wasch_energy_forecast": {"state": "69.0"},
+        "select.wasch_selected_program": {"state": eco, "attributes": {"options": [eco]}},
+        "number.wasch_start_in": {"state": "0"},
+    }
+    for entity, state in machine.items():
+        monkeypatch.setitem(STATES, entity, state)
+    with make(tmp_path, FakeHA(), ha_dishwasher="wasch", ha_entities=["light.kueche"]) as c:
+        before = c.get("/api/home").json()["dishwasher"]
+        assert (
+            c.post("/api/home/dishwasher", json={"action": "tabs", "value": "60"}).status_code
+            == 204
+        )
+        STATES["sensor.wasch_start_count"] = {"state": "1095", "attributes": run}
+        after = c.get("/api/home").json()["dishwasher"]["stats"]
+
+    assert (before["start_in_s"], before["stats"]["starts"], before["stats"]["runs"]) == (
+        0,
+        1093,
+        1,
+    )
+    assert (before["stats"]["favourite"], before["stats"]["energy"]) == ("Eco 50°", 69)
+    assert (before["stats"]["last_min"], before["stats"]["tabs_left"]) == (276, None)
+    assert (after["runs"], after["tabs_left"], after["tabs_pack"]) == (1, 58, 60)
+
+
+def test_runs_are_kept_and_tabs_count_down_with_the_machine() -> None:
+    store = WashStore(make_engine(None))
+    eco, quick = "dishcare_dishwasher_program_eco50", "dishcare_dishwasher_program_quick45"
+    now = datetime(2026, 12, 20, 12, 0, tzinfo=UTC)
+    assert store.stats(now, 1093) == WashStats(starts=1093)
+
+    def ran(days_ago: int, minutes: int, program: str, energy: int | None) -> None:
+        start = now - timedelta(days=days_ago)
+        store.record(start, start + timedelta(minutes=minutes), program, energy, None)
+
+    ran(40, 240, eco, 60)
+    ran(2, 270, eco, 70)
+    ran(1, 45, quick, 95)
+    ran(1, 45, quick, 95)  # the machine reports its last run again and again
+    store.refill(60, 1090)
+    stats = store.stats(now, 1093)
+    assert (stats.runs, stats.month_runs, stats.month_min) == (3, 2, 315)
+    assert (stats.favourite, stats.favourite_runs, stats.energy, stats.water) == (eco, 2, 75, None)
+    assert (stats.last_start, stats.last_min) == (now - timedelta(days=1), 45)
+    assert (stats.tabs_left, stats.tabs_pack) == (57, 60)
+    assert store.stats(now, 1200).tabs_left == 0
+    assert store.stats(now, None).tabs_left is None  # the counter is not there: no guess
 
 
 def test_a_finish_time_counts_down() -> None:
