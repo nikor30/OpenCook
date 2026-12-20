@@ -61,6 +61,13 @@ val DAY = theme(
     0xFFE07B0C, 0xFFD9441E, 0xFF137BA3, 0xFF2E9A48, 0xFFD13A24,
 )
 
+/** The kitchen scale at any hour: matt anthracite like the appliances around it, [Theme.top] its tile and [Theme.bottom] its page. */
+val SLATE = theme(
+    0xFF565A5E, 0xFF3A3D41, 0x00000000, 0x00000000, 0x00000000, 0x00000000,
+    0xFFF7F7F6, 0x24FFFFFF, 0x14FFFFFF, 0x42FFFFFF, 0xFFF7F7F6, 0x00000000, 0xFF3A3D41, 0x1FFFFFFF, 0x59FFFFFF,
+    0xFFFFAA3C, 0xFFFF6F4A, 0xFF86DCF7, 0xFF7BD67F, 0xFFFF6B57,
+)
+
 /**
  * Sunrise and sunset as hours of the local day.
  * shortcut: the middle of Germany stands in for where the cooker is (about ±20 minutes within the

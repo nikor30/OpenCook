@@ -24,6 +24,8 @@ import io.github.nikor30.opencook.Profile
 import io.github.nikor30.opencook.Stage
 import io.github.nikor30.opencook.HomeData
 import io.github.nikor30.opencook.RecipeStep
+import io.github.nikor30.opencook.Dish
+import io.github.nikor30.opencook.Fridge
 import io.github.nikor30.opencook.Tile
 import io.github.nikor30.opencook.driver.Change
 import io.github.nikor30.opencook.driver.ControlError
@@ -83,6 +85,7 @@ private const val EGG_SPEED = 2 // level 1: the water moves, the basket stays ca
 private const val DOOR_SHOWN_MS = 90_000
 const val RADIO_ALONE_MS = 45 * 60_000L // the radio goes off when nobody has been in the kitchen this long
 const val REST_AFTER_MS = 120_000 // as the kitchen tablet: two minutes without anyoneL
+private const val SCALE_GONE_MS = 60_000L
 const val POT_MAX_G = 2200 // Xiaomi: 2.2 l bowl; shortcut: the max mark in the bowl is not checked on Bimbi yet
 const val KID_MAX_SPEED = 8 // a child alone: up to level 4
 private const val PREP_MIN = 15 // getting things ready before the first run
@@ -95,6 +98,7 @@ private const val LID_JUMP_G = 30 // the weight moves this much within two secon
 class Spot(val layer: String, val click: () -> Unit) {
     var x = 0f
     var y = 0f
+    var host: String? = null // a button inside a tile: the knob reads it in that tile's row
 }
 
 /**
@@ -139,14 +143,38 @@ class Panel(private val app: App) {
     var cookOpen by mutableStateOf(false)
     var settingsOpen by mutableStateOf(false)
 
-    /** The small sheets: "timer", "scale", "music", "radio" or "recipes". */
+    /** The small sheets: "timer", "scale", "hoto", "music", "radio", "sony", "dish", "fridge" or "recipes". */
     var tool by mutableStateOf<String?>(null)
         private set
 
     val radio get() = app.radio
+    val sony get() = app.sony
+    val hoto get() = app.hoto
+
+    private var scaleGone: Long? = null // the sheet the scale opened goes once the scale has been asleep for a while
+
+    /** The kitchen scale was switched on: its page comes up at once, unless a recipe is being cooked step by step. */
+    fun scaleAwake(on: Boolean) {
+        if (!on) {
+            if (tool == "hoto") scaleGone = System.currentTimeMillis()
+            return
+        }
+        scaleGone = null
+        if (guide != null || "hoto" in hidden) return
+        settingsOpen = false
+        open("hoto")
+        stir()
+    }
+
+    private fun scaleTick() {
+        if (tool != "hoto") return
+        if (hoto.linked && ticks % 10 == 0 && hoto.weighing.active(now)) hoto.ping()
+        if (scaleGone?.let { now - it > SCALE_GONE_MS } == true) open(null)
+    }
 
     fun open(what: String?) {
         tool = what
+        scaleGone = null
         app.cooker.fast = what == "scale" || what == "timer" // someone is watching the weight
     }
 
@@ -464,6 +492,70 @@ class Panel(private val app: App) {
         private set
     val volume: Float? get() = volumeSet ?: player?.volume
 
+    private var washing = false // a dishwasher run was seen: its end is worth a signal
+
+    /** [action]: start, abort, power, program or option; see Hub.wash. */
+    fun wash(action: String, value: String = "") {
+        net.execute {
+            runCatching { app.hub.wash(action, value) }
+            main.postDelayed(::refresh, 700)
+        }
+    }
+
+    private fun washed(dish: Dish?) {
+        if (dish?.running == true) washing = true
+        if (dish?.state != "finished" || !washing) return
+        washing = false
+        app.attention(ToneGenerator.TONE_CDMA_ALERT_NETWORK_LITE, 600, loud = true)
+        app.control.show("Geschirrspüler fertig", "${dish.program ?: "Das Programm"} ist durch.", 600)
+        tell("Der Geschirrspüler ist fertig")
+    }
+
+    /** What was asked of the fridge and not yet seen there: the action or switch, its value and when. */
+    private val chills = mutableStateMapOf<String, Pair<String, Long>>()
+
+    /** What to show for [key]: the value asked for until the fridge has it, then what it says. */
+    fun chilled(key: String, real: String?): String? = chills[key]?.first ?: real
+
+    /** [action] as in Hub.chill. The page shows the wish at once; turning on and on sends only where it ends. */
+    fun chill(action: String, value: String = "") {
+        val key = if (action == "switch") value else action
+        val wish = when (action) {
+            "switch" -> "${chilled(key, "${home?.fridge?.switches?.get(key)}") != "true"}"
+            else -> value
+        }
+        val at = System.nanoTime()
+        chills[key] = wish to at
+        main.postDelayed({
+            if (chills[key]?.second != at) return@postDelayed // asked again since
+            net.execute {
+                val sent = runCatching { app.hub.chill(action, value) }
+                main.post {
+                    if (sent.isFailure) {
+                        chills.remove(key)
+                        app.control.show("Kühlschrank", "Er hat das nicht angenommen.", 8)
+                    }
+                    refresh()
+                }
+            }
+            main.postDelayed({ if (chills[key]?.second == at) chills.remove(key) }, 8000) // it did not follow: show what it says
+        }, if (action == "fridge" || action == "freezer") 500 else 0)
+    }
+
+    /** Wishes the fridge has fulfilled are forgotten; its coils are worth one word when their time is up. */
+    private fun cooled(fridge: Fridge?) {
+        if (fridge == null) return
+        val real = fridge.switches.mapValues { "${it.value}" } +
+            mapOf("fridge" to "${fridge.fridge}", "freezer" to "${fridge.freezer}", "air" to fridge.air, "months" to "${fridge.coils?.months}")
+        chills.entries.removeAll { real[it.key] == it.value.first }
+        val due = fridge.coils?.takeIf { (it.dueIn ?: 1) <= 0 }?.due ?: return
+        val hour = Calendar.getInstance().get(Calendar.HOUR_OF_DAY)
+        if (hour !in 9..19 || app.prefs.getString("coils_told", "") == due) return
+        app.prefs.edit().putString("coils_told", due).apply()
+        app.control.show("Kühlschrank", "Die Kühlrippen sind fällig zum Saubermachen.", 600)
+        tell("Beim Kühlschrank sind die Kühlrippen fällig zum Saubermachen")
+    }
+
     fun openMusic(id: String) {
         music = id
         volumeSet = null
@@ -560,6 +652,23 @@ class Panel(private val app: App) {
                 if (picture != null) main.post { pictures[card.id] = picture }
             }
         }
+    }
+
+    private val wanted = HashSet<String>()
+
+    /** Fetches a recipe's photo the first time something wants to show it. */
+    fun want(card: RecipeCard) {
+        if (!card.image || card.id in pictures || !wanted.add(card.id)) return
+        net.execute {
+            val picture = runCatching { small(app.hub.recipeImage(card.id)) }.getOrNull()
+            main.post { if (picture != null) pictures[card.id] = picture else wanted.remove(card.id) }
+        }
+    }
+
+    /** Straight to one recipe, from its photo on the home screen. */
+    fun openCard(card: RecipeCard) {
+        openRecipes()
+        showRecipe(card)
     }
 
     // A photo from a phone is far larger than this screen; decoded whole, a dozen would fill the memory.
@@ -734,12 +843,6 @@ class Panel(private val app: App) {
         app.attention(ToneGenerator.TONE_PROP_ACK)
         app.control.show("Zeit zum Kochen", "${plan.title} – damit es um $dinner fertig ist.", 120)
         tell("Zeit zum Kochen: ${plan.title}, damit es um $dinner fertig ist")
-    }
-
-    fun openPlanned() {
-        val (_, card) = planned ?: return openRecipes()
-        openRecipes()
-        showRecipe(card)
     }
 
     // ---------- the phone: only when nobody is in the kitchen ----------
@@ -1194,7 +1297,6 @@ class Panel(private val app: App) {
                 val station = radio.stations.firstOrNull { it.name == wakeStation } ?: radio.stations.firstOrNull()
                 if (station != null && radio.station == null) {
                     Log.i("OpenCook", "radio alarm: ${station.name}")
-                    radio.toSpeaker() // wakes the speaker when it can; until then the cooker plays
                     radio.play(station)
                 }
                 lastSeen = System.currentTimeMillis() // and the screen lights up
@@ -1255,14 +1357,16 @@ class Panel(private val app: App) {
 
     private fun rest() {
         val busy = (state.phase != Phase.IDLE && state.phase != Phase.OFFLINE) || guide != null || timerEnd != null || alarm != null || doorOpen || pending != null || notice != null ||
+            (tool == "hoto" && hoto.weighing.active(now)) ||
             home?.alerts?.isNotEmpty() == true // the fridge stands open: show it, the fridge itself beeps
         if (busy || home?.present != false) lastSeen = now
         if (home?.present != false) lastPresent = now // unknown counts as someone there
-        if (radio.station != null && now - lastPresent > RADIO_ALONE_MS) {
+        if (radio.station != null && now - maxOf(lastPresent, radio.since) > RADIO_ALONE_MS) {
             Log.i("OpenCook", "radio off: nobody in the kitchen for ${RADIO_ALONE_MS / 60_000} min")
             radio.stop()
         }
         asleep = now - lastSeen > REST_AFTER_MS
+        hoto.near = !asleep
     }
 
     // ---------- the light of the day ----------
@@ -1287,9 +1391,10 @@ class Panel(private val app: App) {
             sync()
             guideTick()
             todayTick()
+            scaleTick()
             rest()
             if (ticks % 60 == 0) daylight()
-            if (ticks++ % 2 == 0) refresh() // a ring at the door should not wait long
+            if (ticks++ % 2 == 0 || tool == "dish" || tool == "fridge") refresh() // a ring at the door should not wait long; an appliance's open page asks every second
             if (doorOpen && now - doorSince > DOOR_SHOWN_MS) closeDoor()
             main.postDelayed(this, 1000)
         }
@@ -1330,6 +1435,8 @@ class Panel(private val app: App) {
                 refreshing = false
                 tiles.onSuccess {
                     home = it
+                    washed(it.dish)
+                    cooled(it.fridge)
                     it.lux?.let { lux -> luxLevel = lightFor(lux, luxLevel) }
                     flipped.clear()
                     val door = it.door
@@ -1387,10 +1494,20 @@ class Panel(private val app: App) {
     private fun turner(id: String): ((Int) -> Unit)? = when (id) {
         "timer-dial" -> ::timerStep
         "music-volume" -> { delta -> volumeStep(delta) }
-        "radio-volume" -> { delta -> app.radio.volumeStep(delta) }
+        "radio-volume", "sony-volume" -> { delta -> app.radio.volumeStep(delta) }
+        "hoto-target" -> { delta -> hoto.weighing.targetStep(delta) }
+        "hoto-ratio" -> { delta -> hoto.weighing.ratioStep(delta) }
+        "fridge-set", "freezer-set" -> { delta ->
+            val part = id.removeSuffix("-set")
+            home?.fridge?.let { f ->
+                val now = chilled(part, "${if (part == "fridge") f.fridge else f.freezer}")?.toIntOrNull()
+                if (now != null) chill(part, "${(now + delta).coerceIn(if (part == "fridge") f.fridgeRange else f.freezerRange)}")
+            }
+        }
         "recipe-text" -> { delta -> recipeTurn += delta }
         "wake-time" -> { delta -> setWake(at = wakeAt + 5 * delta) }
-        else -> param(id)?.let { p -> { delta -> step(p, delta) } }
+        else -> id.removePrefix("sony-band:").toIntOrNull()?.takeIf { id.startsWith("sony-band:") }?.let { band -> { delta -> sony.curve(band, (sony.curve.getOrNull(band) ?: 0) + delta) } }
+            ?: param(id)?.let { p -> { delta -> step(p, delta) } }
     }
 
     /**
@@ -1404,7 +1521,7 @@ class Panel(private val app: App) {
         val top = layer
         // Reading order: row by row, left to right. When cooking, the values and the buttons come first.
         val order = spots.filterValues { it.layer == top }.entries
-            .sortedWith(compareBy({ if (turner(it.key) != null) 0 else if (it.key in ACTIONS) 1 else 2 }, { (it.value.y / 24).roundToInt() }, { it.value.x }))
+            .sortedWith(compareBy({ if (turner(it.key) != null) 0 else if (it.key in ACTIONS) 1 else 2 }, { ((spots[it.value.host] ?: it.value).y / 24).roundToInt() }, { it.value.x }))
             .map { it.key }
         if (order.isEmpty()) return
         if (focus !in order) focus = FIRST[top]?.takeIf { it in order } ?: order.first()
@@ -1424,6 +1541,11 @@ class Panel(private val app: App) {
         param(focus)?.let { sel = it }
     }
 
+    /** Where the knob should stand next, e.g. on the first value of a view that just opened. */
+    fun stand(id: String) {
+        focus = id
+    }
+
     /** A finger takes over: the ring goes away. */
     fun touched() {
         ring = false
@@ -1431,11 +1553,11 @@ class Panel(private val app: App) {
 
     private companion object {
         val ACTIONS = setOf("start", "pause", "resume", "stop", "ok", "timer-go", "eggs-go", "recipe-cook", "guide-go")
-        val WRAP = setOf("cook", "timer", "music", "radio")
+        val WRAP = setOf("cook", "timer", "music", "radio", "sony", "fridge", "hoto")
         val FIRST = mapOf(
             "confirm" to "no", "alarm" to "alarm-ok", "door" to "door-close", "settings" to "close-settings",
-            "cook" to "time", "timer" to "timer-dial", "scale" to "scale-zero", "music" to "music-volume", "home" to "cook",
-            "recipes" to "recipe:0", "radio" to "radio-volume", "guide" to "guide-go", "guide-abort" to "guide-keep",
+            "cook" to "time", "timer" to "timer-dial", "scale" to "scale-zero", "hoto" to "hoto-zero", "music" to "music-volume", "home" to "cook",
+            "recipes" to "recipe:0", "radio" to "radio-volume", "sony" to "sony-volume", "dish" to "dish-go", "fridge" to "fridge-check", "guide" to "guide-go", "guide-abort" to "guide-keep",
         )
     }
 }

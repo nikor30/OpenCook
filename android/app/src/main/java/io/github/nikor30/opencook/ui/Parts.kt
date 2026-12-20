@@ -33,7 +33,6 @@ import androidx.compose.foundation.layout.height
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.compositionLocalOf
 import androidx.compose.runtime.derivedStateOf
-import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.draw.drawWithCache
 import androidx.compose.ui.geometry.CornerRadius
@@ -67,6 +66,24 @@ import androidx.compose.ui.graphics.StrokeCap
 import androidx.compose.ui.graphics.StrokeJoin
 import androidx.compose.ui.graphics.drawscope.Stroke
 import androidx.compose.ui.graphics.drawscope.scale
+import androidx.compose.ui.graphics.drawscope.translate
+import androidx.compose.ui.graphics.drawscope.drawIntoCanvas
+import androidx.compose.ui.graphics.drawscope.clipPath
+import androidx.compose.ui.graphics.nativeCanvas
+import androidx.compose.ui.graphics.BlendMode
+import androidx.compose.ui.graphics.Path
+import androidx.compose.ui.geometry.RoundRect
+import androidx.compose.ui.unit.IntOffset
+import androidx.compose.ui.unit.round
+import androidx.compose.ui.layout.onPlaced
+import androidx.compose.ui.layout.positionInParent
+import androidx.compose.ui.platform.LocalDensity
+import androidx.compose.foundation.layout.offset
+import androidx.compose.animation.core.VectorConverter
+import androidx.compose.animation.core.tween
+import androidx.compose.runtime.mutableStateOf
+import kotlinx.coroutines.delay
+import kotlin.math.sin
 import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.graphics.vector.PathParser
 import androidx.compose.ui.layout.onGloballyPositioned
@@ -105,6 +122,9 @@ object C {
     val speed get() = theme.speed
     val ok get() = theme.ok
     val danger get() = theme.danger
+    val water = Color(0xFF5BA8E6) // the dishwasher: another trade than the stove's amber
+    val frost = Color(0xFF52B5B8) // the fridge: cold air, not water
+    val ice = Color(0xFFD9EBFB) // its tile while it works, as [light] is a lamp's
 }
 
 private fun radius(shape: Shape, size: Size, density: Density) = (shape as? RoundedCornerShape)?.topStart?.toPx(size, density) ?: 0f
@@ -116,9 +136,11 @@ private fun radius(shape: Shape, size: Size, density: Density) = (shape as? Roun
  * is slow at. So each piece is painted once into a picture and that picture is drawn from then
  * on; tiles of one size and colour share theirs.
  */
-fun Modifier.glass(color: Color, shape: Shape) = if (color.alpha == 0f) this else drawWithCache {
-    val image = Glass.image(size, radius(shape, size, this), color, C.theme, 1.dp.toPx())
-    onDrawBehind { drawImage(image) }
+fun Modifier.glass(color: Color, shape: Shape, own: Theme? = null) = if (color.alpha == 0f) this else drawWithCache {
+    val theme = own ?: C.theme
+    val lift = Glass.lift(size, theme)
+    val image = Glass.image(size, radius(shape, size, this), color, theme, 1.dp.toPx())
+    onDrawBehind { drawImage(image, Offset(-lift, -lift)) }
 }
 
 /** Keeps the most recently used pictures; a screen shows a few dozen different ones. */
@@ -127,19 +149,45 @@ private fun <K> recent() = object : LinkedHashMap<K, ImageBitmap>(96, 0.75f, tru
 }
 
 private object Glass {
-    private data class Key(val width: Int, val height: Int, val radius: Int, val color: Color, val sheen: Color, val rim: Color)
+    private data class Key(val width: Int, val height: Int, val radius: Int, val color: Color, val sheen: Color, val rim: Color, val lift: Int)
 
     private val made = recent<Key>()
 
+    /**
+     * How far a piece floats above a bright wall, in pixels of soft shadow around it: the bigger the
+     * piece, the thicker it reads. In a dark room there is no shadow to cast; there the edges carry it.
+     */
+    fun lift(size: Size, theme: Theme): Float =
+        if (theme.text.luminance() > 0.5f) 0f else (minOf(size.width, size.height) / 8f).roundToInt().coerceIn(0, 12).toFloat()
+
+    /** The picture is larger than the piece by [lift] on every side. */
     fun image(size: Size, r: Float, color: Color, theme: Theme, line: Float): ImageBitmap {
-        val key = Key(size.width.roundToInt().coerceAtLeast(1), size.height.roundToInt().coerceAtLeast(1), r.roundToInt(), color, theme.sheen, theme.rim)
+        val lift = lift(size, theme)
+        val key = Key(size.width.roundToInt().coerceAtLeast(1), size.height.roundToInt().coerceAtLeast(1), r.roundToInt(), color, theme.sheen, theme.rim, lift.toInt())
         return made.getOrPut(key) {
-            painted(key.width, key.height) {
-                val sheen = Brush.verticalGradient(0f to theme.sheen, 0.6f to Color.Transparent)
-                val rim = Brush.linearGradient(listOf(theme.rim, theme.rim.copy(alpha = theme.rim.alpha * 0.13f), theme.rim.copy(alpha = theme.rim.alpha * 0.5f)))
-                drawRoundRect(color, cornerRadius = CornerRadius(r))
-                drawRoundRect(sheen, cornerRadius = CornerRadius(r))
-                drawRoundRect(rim, Offset(line / 2, line / 2), Size(this.size.width - line, this.size.height - line), CornerRadius(r - line / 2), style = Stroke(line))
+            val box = Size(key.width.toFloat(), key.height.toFloat())
+            painted(key.width + 2 * key.lift, key.height + 2 * key.lift) {
+                translate(lift, lift) {
+                    if (lift > 0f) drawIntoCanvas {
+                        val soft = android.graphics.Paint(android.graphics.Paint.ANTI_ALIAS_FLAG).apply {
+                            this.color = 0x2E2B1A12
+                            maskFilter = android.graphics.BlurMaskFilter(lift * 0.66f, android.graphics.BlurMaskFilter.Blur.NORMAL)
+                        }
+                        it.nativeCanvas.drawRoundRect(0f, lift / 3, box.width, box.height + lift / 3, r, r, soft)
+                    }
+                    // The shadow lies around the glass, not behind it: what shines through stays the wall.
+                    drawRoundRect(Color.Black, size = box, cornerRadius = CornerRadius(r), blendMode = BlendMode.Clear)
+                    val sheen = Brush.verticalGradient(0f to theme.sheen, 0.6f to Color.Transparent, endY = box.height)
+                    val rim = Brush.linearGradient(listOf(theme.rim, theme.rim.copy(alpha = theme.rim.alpha * 0.13f), theme.rim.copy(alpha = theme.rim.alpha * 0.5f)), end = Offset(box.width, box.height))
+                    drawRoundRect(color, size = box, cornerRadius = CornerRadius(r))
+                    drawRoundRect(sheen, size = box, cornerRadius = CornerRadius(r))
+                    drawRoundRect(rim, Offset(line / 2, line / 2), Size(box.width - line, box.height - line), CornerRadius(r - line / 2), style = Stroke(line))
+                    if (lift > 0f) {
+                        // Light caught on the inner edge, strongest where the lamp is: upper left, and again lower right.
+                        val glint = Brush.linearGradient(listOf(Color.White, Color.Transparent, Color.White.copy(alpha = 0.5f)), end = Offset(box.width, box.height))
+                        drawRoundRect(glint, Offset(line * 1.5f, line * 1.5f), Size(box.width - line * 3, box.height - line * 3), CornerRadius((r - line * 1.5f).coerceAtLeast(0f)), style = Stroke(line))
+                    }
+                }
             }
         }
     }
@@ -302,11 +350,12 @@ fun Bar(fraction: Float, color: Color, modifier: Modifier = Modifier) {
 
 /** Makes a place the knob can land on; a press of the knob there calls [onClick]. */
 @Composable
-fun spot(id: String, enabled: Boolean = true, onClick: () -> Unit = {}): Modifier {
+fun spot(id: String, enabled: Boolean = true, host: String? = null, onClick: () -> Unit = {}): Modifier {
     val panel = LocalPanel.current
     val layer = LocalLayer.current
     val click by rememberUpdatedState(onClick)
     val spot = remember(id, layer) { Spot(layer) { click() } }
+    spot.host = host
     DisposableEffect(spot, enabled) {
         if (enabled) panel.spots[id] = spot
         onDispose { panel.spots.remove(id, spot) }
@@ -331,10 +380,13 @@ fun Target(
     color: Color = C.raised,
     shape: Shape = RoundedCornerShape(28.dp),
     align: Alignment = Alignment.Center,
+    knob: Boolean = true, // false: only a finger reaches it
+    host: String? = null, // the tile it sits in, see [Spot.host]
+    own: Theme? = null, // on a surface that does not follow the time of day
     content: @Composable BoxScope.() -> Unit,
 ) {
     val panel = LocalPanel.current
-    val place = spot(id, enabled, onClick)
+    val place = spot(id, enabled && knob, host, onClick)
     val source = remember { MutableInteractionSource() }
     val down by source.collectIsPressedAsState()
     val on = panel.ring && panel.focus == id
@@ -349,9 +401,9 @@ fun Target(
                 alpha = if (enabled) 1f else 0.4f
                 compositingStrategy = CompositingStrategy.ModulateAlpha // no off-screen picture for a faded button
             }
-            .glass(color, shape)
+            .glass(color, shape, own)
             // A ring with a line of the opposite tone inside: it shows on any colour a button may have.
-            .then(if (on) Modifier.border(4.dp, if (lifted) C.accent else C.text, shape).border(6.dp, if (C.dark) Color.Black else Color.White, shape) else Modifier)
+            .then(if (on) Modifier.border(4.dp, if (lifted) C.accent else own?.text ?: C.text, shape).border(6.dp, if (C.dark || own != null) Color.Black else Color.White, shape) else Modifier)
             .clickable(source, indication = null, enabled = enabled, onClick = onClick),
         contentAlignment = align,
         content = content,
@@ -380,6 +432,7 @@ fun Sheet(
     modifier: Modifier = Modifier,
     onDismiss: (() -> Unit)? = null,
     solid: Boolean = false, // a short sheet over the home screen: nothing may shine through
+    own: Theme? = null, // its own colours at any time of day
     content: @Composable ColumnScope.(grab: Modifier) -> Unit,
 ) {
     val scope = rememberCoroutineScope()
@@ -426,10 +479,10 @@ fun Sheet(
                     val r = CornerRadius(40.dp.toPx())
                     val tall = Size(size.width, size.height + r.y)
                     val line = 1.dp.toPx()
-                    val theme = C.theme
+                    val theme = own ?: C.theme
                     val rim = Brush.verticalGradient(0f to theme.rim, 1f to Color.Transparent, endY = 160.dp.toPx())
                     onDrawBehind {
-                        if (solid) drawRoundRect(theme.bottom, size = tall, cornerRadius = r)
+                        if (solid || own != null) drawRoundRect(theme.bottom, size = tall, cornerRadius = r)
                         drawRoundRect(theme.veil, size = tall, cornerRadius = r)
                         drawRoundRect(rim, Offset(line / 2, line / 2), Size(tall.width - line, tall.height), r, style = Stroke(line))
                     }
@@ -439,6 +492,97 @@ fun Sheet(
         ) {
             // A closed sheet costs nothing: its content exists only while it can be seen.
             Column(Modifier.padding(horizontal = 28.dp)) { if (open || shown) content(grab) }
+        }
+    }
+}
+
+/** Where tiles of different sizes go on [columns] columns: each takes the first free place, in reading order. */
+fun pack(sizes: List<Pair<Int, Int>>, columns: Int = 3): List<Pair<Int, Int>> {
+    val taken = HashSet<Pair<Int, Int>>()
+    return sizes.map { (wide, high) ->
+        val w = wide.coerceIn(1, columns)
+        var at = 0
+        fun free() = (0 until w).all { dx -> at % columns + dx < columns && (0 until high).none { dy -> (at % columns + dx to at / columns + dy) in taken } }
+        while (!free()) at++
+        for (dx in 0 until w) for (dy in 0 until high) taken += at % columns + dx to at / columns + dy
+        at % columns to at / columns
+    }
+}
+
+/** A tile that got a new place glides there instead of jumping. Only its position is animated: nothing is measured or painted again. */
+@Composable
+fun Modifier.glide(): Modifier {
+    val scope = rememberCoroutineScope()
+    var target by remember { mutableStateOf<IntOffset?>(null) }
+    val at = remember { Animatable(IntOffset.Zero, IntOffset.VectorConverter) }
+    return onPlaced {
+        val to = it.positionInParent().round()
+        val from = target
+        target = to
+        // From wherever it is right now, and however fast it is moving.
+        if (from != null && from != to) scope.launch { at.snapTo(at.value + (from - to)); at.animateTo(IntOffset.Zero, spring(1f, 250f)) }
+    }.offset { at.value }
+}
+
+/**
+ * A photo cut to rounded corners, painted once at the size it is shown; a new photo fades in over
+ * the old one. [shade] darkens the lower part so that light text can stand on it.
+ */
+@Composable
+fun Photo(picture: ImageBitmap?, modifier: Modifier, corner: Dp, shade: Boolean = false) {
+    var size by remember { mutableStateOf(IntSize.Zero) }
+    val r = with(LocalDensity.current) { corner.toPx() }
+    val now = remember(picture, size, r, shade) { if (picture == null || size.width == 0 || size.height == 0) null else cut(picture, size, r, shade) }
+    Fading(now, modifier.onSizeChanged { size = it })
+}
+
+/** Draws the finished picture [now] at [at]; a new one fades in over the one before. */
+@Composable
+fun Fading(now: ImageBitmap?, modifier: Modifier, at: Offset = Offset.Zero) {
+    var before by remember { mutableStateOf<ImageBitmap?>(null) }
+    var fading by remember { mutableStateOf<ImageBitmap?>(null) } // the picture [fade] belongs to
+    val fade = remember { Animatable(1f) }
+    LaunchedEffect(now) {
+        fade.snapTo(0f)
+        fading = now
+        fade.animateTo(1f, tween(450))
+        before = now
+    }
+    Canvas(modifier) {
+        before?.let { drawImage(it, at) }
+        if (now != null && fading === now && now !== before) drawImage(now, at, alpha = fade.value)
+    }
+}
+
+private fun cut(picture: ImageBitmap, px: IntSize, r: Float, shade: Boolean) = painted(px.width, px.height) {
+    val zoom = maxOf(px.width / picture.width.toFloat(), px.height / picture.height.toFloat())
+    val part = IntSize((px.width / zoom).roundToInt().coerceAtMost(picture.width), (px.height / zoom).roundToInt().coerceAtMost(picture.height))
+    clipPath(Path().apply { addRoundRect(RoundRect(0f, 0f, size.width, size.height, CornerRadius(r))) }) {
+        drawImage(picture, IntOffset((picture.width - part.width) / 2, (picture.height - part.height) / 2), part, dstSize = px, filterQuality = FilterQuality.Medium)
+        if (shade) drawRect(Brush.verticalGradient(0.3f to Color.Transparent, 1f to Color(0xE6170C09)))
+    }
+}
+
+/**
+ * Three bars that move while sound comes out.
+ * shortcut: they do not follow the music (the cooker's player gives no levels), and they move at 15
+ * pictures a second: every picture redraws the whole screen on this chip.
+ */
+@Composable
+fun Playing(color: Color, modifier: Modifier = Modifier) {
+    val live = LocalLive.current
+    val t = remember { mutableFloatStateOf(0f) }
+    LaunchedEffect(live) {
+        while (live) {
+            delay(66)
+            t.floatValue += 0.066f
+        }
+    }
+    Canvas(modifier.size(16.dp)) {
+        val wide = size.width / 4
+        for (i in 0..2) {
+            val high = size.height * (0.3f + 0.7f * abs(sin(t.floatValue * (4.3f + i * 1.9f) + i * 2f)))
+            drawRoundRect(color, Offset(i * wide * 1.5f, size.height - high), Size(wide, high), CornerRadius(wide / 2))
         }
     }
 }

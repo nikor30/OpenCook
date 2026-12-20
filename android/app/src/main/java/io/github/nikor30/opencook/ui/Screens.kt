@@ -37,12 +37,33 @@ import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.drawBehind
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.graphics.lerp
+import androidx.compose.ui.layout.ContentScale
+import androidx.compose.foundation.Image
 import androidx.compose.ui.graphics.CompositingStrategy
 import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.unit.dp
+import androidx.compose.foundation.gestures.Orientation
+import androidx.compose.foundation.gestures.draggable
+import androidx.compose.foundation.gestures.rememberDraggableState
+import androidx.compose.runtime.LaunchedEffect
+import androidx.compose.runtime.key
+import androidx.compose.runtime.mutableFloatStateOf
+import androidx.compose.runtime.mutableIntStateOf
+import androidx.compose.runtime.rememberCoroutineScope
+import androidx.compose.ui.layout.Layout
+import androidx.compose.ui.layout.onSizeChanged
+import androidx.compose.ui.platform.LocalDensity
+import androidx.compose.ui.unit.Constraints
+import io.github.nikor30.opencook.RecipeCard
 import io.github.nikor30.opencook.RecipeStep
+import kotlinx.coroutines.delay
+import kotlinx.coroutines.launch
+import kotlin.math.roundToInt
+import io.github.nikor30.opencook.Dish
+import io.github.nikor30.opencook.Fridge
 import io.github.nikor30.opencook.Tile
 import io.github.nikor30.opencook.driver.Control
 import io.github.nikor30.opencook.driver.HOT_TEMP_C
@@ -67,6 +88,7 @@ private val FAULTS = mapOf(
 )
 private val TOGGLES = setOf("light", "switch", "fan", "input_boolean", "humidifier")
 private val quiet = MutableInteractionSource()
+private val LIT = Color(0xFFE07A00) // amber that still reads on a lit tile
 
 @Composable
 fun PanelScreen(panel: Panel) {
@@ -102,13 +124,17 @@ fun PanelScreen(panel: Panel) {
             Sheet("settings", panel.settingsOpen, settings, tall, { panel.settingsOpen = false }) { SettingsSheet(panel, it) }
             var tool by remember { mutableStateOf("timer") } // stays while the sheet leaves
             panel.tool?.let { tool = it }
-            Sheet(tool, panel.tool != null, tools, tall, { panel.open(null) }) {
+            Sheet(tool, panel.tool != null, tools, tall, { panel.open(null) }, own = if (tool == "hoto") SLATE else null) {
                 when (tool) {
                     "scale" -> ScaleSheet(panel, it)
+                    "hoto" -> HotoSheet(panel, it)
                     "music" -> MusicSheet(panel, it)
                     "radio" -> RadioSheet(panel, it)
+                    "sony" -> SonySheet(panel, it)
                     "recipes" -> RecipesSheet(panel, it)
                     "smart" -> SmartSheet(panel, it)
+                    "dish" -> DishSheet(panel, it)
+                    "fridge" -> FridgeSheet(panel, it)
                     else -> TimerSheet(panel, it)
                 }
             }
@@ -138,23 +164,42 @@ fun PanelScreen(panel: Panel) {
 
 // ---------------------------------------------------------------- standby
 
+/** One tile on the home screen: [wide] of three columns and [high] rows. */
+private class Cell(val id: String, val wide: Int = 1, val high: Int = 1, val content: @Composable (Modifier) -> Unit)
+
 @Composable
 private fun Home(panel: Panel, modifier: Modifier) {
     val home = panel.home
     val tiles = home?.tiles.orEmpty()
     val step = panel.step?.takeIf { !it.finished }
-    // The cooker's own tiles come first: the scale, the timer and, with a camera, the door.
-    val cells = buildList<@Composable (Modifier) -> Unit> {
-        val off = panel.hidden // switched off in the settings
-        if ("scale" !in off) add { ScaleTile(panel, it) }
-        if ("timer" !in off) add { TimerTile(panel, it) }
-        if ("radio" !in off) add { RadioTile(panel, it) }
-        if (panel.serverSet && "recipes" !in off) add { RecipesTile(panel, it) }
-        if ("smart" !in off) add { SmartTile(panel, it) }
-        if ("door" !in off) home?.door?.let { door -> add { DoorTile(panel, door.name, it) } }
-        tiles.forEach { tile -> add { TileCard(panel, tile, it) } }
+    val off = panel.hidden // switched off in the settings
+    val recipes = panel.serverSet && "recipes" !in off
+    val planned = panel.planned?.second
+    val all = panel.recipes
+    // What there is to eat: today's plan first, then every recipe with a photo.
+    val food = remember(all, planned, recipes) {
+        val shown = all.orEmpty().filter { it.image && it !== planned }
+        if (recipes && shown.isNotEmpty()) listOfNotNull(planned) + shown else emptyList()
     }
-    val rows = (cells.size + 2) / 3
+    val dish = home?.dish?.takeIf { "dish" !in off }
+    val cells = buildList {
+        // Food first and large, then what the cooker does itself, then the house.
+        if (food.isNotEmpty()) add(Cell("recipes", 3, 2) { FoodTile(panel, food, it) })
+        // The dishwasher at work is news and gets a row of its own; at rest it is one of the appliances below.
+        if (dish?.busy == true) add(Cell("dish", 3) { DishTile(panel, dish, it) })
+        if ("radio" !in off) add(Cell("radio", 2) { RadioTile(panel, it) })
+        if ("timer" !in off) add(Cell("timer") { TimerTile(panel, it) })
+        if ("scale" !in off) add(Cell("scale") { ScaleTile(panel, it) })
+        if ("hoto" !in off && panel.hoto.known) add(Cell("hoto") { HotoTile(panel, it) })
+        if (recipes && food.isEmpty()) add(Cell("recipes") { RecipesTile(panel, it) })
+        if ("smart" !in off) add(Cell("smart") { SmartTile(panel, it) })
+        if ("door" !in off) home?.door?.let { door -> add(Cell("door") { DoorTile(panel, door.name, it) }) }
+        if ("fridge" !in off) home?.fridge?.let { fridge -> add(Cell("fridge") { FridgeTile(panel, fridge, it) }) }
+        tiles.forEach { tile -> add(Cell(tile.id) { TileCard(panel, tile, it) }) }
+        if (dish?.busy == false) add(Cell("dish") { DishTile(panel, dish, it) })
+    }
+    val places = pack(cells.map { it.wide to it.high })
+    val rows = cells.indices.maxOfOrNull { places[it].second + cells[it].high } ?: 0
     val compact = rows + (if (step != null) 1 else 0) > 4
 
     Column(
@@ -175,20 +220,20 @@ private fun Home(panel: Panel, modifier: Modifier) {
         }
         Clock(panel, compact)
         if (step != null) StepCard(panel, step)
-        BoxWithConstraints(Modifier.weight(1f).fillMaxWidth().padding(top = 12.dp)) {
-            // All of the tiles fit: the more there are, the flatter they get.
-            val high = minOf(128.dp, (maxHeight - 12.dp * (rows - 1)) / rows)
-            Column(verticalArrangement = Arrangement.spacedBy(12.dp)) {
-                cells.chunked(3).forEach { row ->
-                    Row(Modifier.fillMaxWidth().height(high), Arrangement.spacedBy(12.dp)) {
-                        row.forEach { it(Modifier.weight(1f).fillMaxHeight()) }
-                        repeat(3 - row.size) { Spacer(Modifier.weight(1f)) }
-                    }
+        Box(Modifier.weight(1f).fillMaxWidth().padding(top = 12.dp)) {
+            Layout({ cells.forEach { cell -> key(cell.id) { Box(Modifier.glide(), propagateMinConstraints = true) { cell.content(Modifier) } } } }) { boxes, limits ->
+                val gap = 12.dp.roundToPx()
+                val wide = (limits.maxWidth - 2 * gap) / 3
+                // All of the tiles fit: the more there are, the flatter they get; a few grow a little to fill the screen.
+                val high = minOf(152.dp.roundToPx(), (limits.maxHeight - gap * (rows - 1)) / maxOf(rows, 1))
+                val sized = boxes.mapIndexed { i, box -> box.measure(Constraints.fixed(cells[i].wide * (wide + gap) - gap, cells[i].high * (high + gap) - gap)) }
+                layout(limits.maxWidth, limits.maxHeight) {
+                    sized.forEachIndexed { i, it -> it.place(places[i].first * (wide + gap), places[i].second * (high + gap)) }
                 }
-                if (home == null) {
-                    val text = if (panel.serverSet) "Der OpenCook-Server antwortet nicht" else "Mit einem OpenCook-Server stehen hier Licht, Musik und Rezepte"
-                    Label(text, 16, Modifier.fillMaxWidth().padding(top = 8.dp), C.faint, lines = 2, align = TextAlign.Center)
-                }
+            }
+            if (home == null) {
+                val text = if (panel.serverSet) "Der OpenCook-Server antwortet nicht" else "Mit einem OpenCook-Server stehen hier Licht, Musik und Rezepte"
+                Label(text, 16, Modifier.align(Alignment.BottomCenter).fillMaxWidth(), C.faint, lines = 2, align = TextAlign.Center)
             }
         }
         Row(
@@ -204,6 +249,89 @@ private fun Home(panel: Panel, modifier: Modifier) {
             }
             Target("settings", { panel.settingsOpen = true }, Modifier.size(76.dp), color = C.raised, shape = CircleShape) {
                 Icon("settings", color = C.dim)
+            }
+        }
+    }
+}
+
+private const val FOOD_TURN_MS = 5 * 60_000L // left alone, the photo on the home screen changes this often
+
+/**
+ * Food first: the household's recipes as photos to leaf through. The pages follow the finger, a
+ * flick throws them one on, a touch opens the recipe. The next page shows a sliver at the edge.
+ */
+@Composable
+private fun FoodTile(panel: Panel, cards: List<RecipeCard>, modifier: Modifier) {
+    val live = LocalLive.current
+    val scope = rememberCoroutineScope()
+    val x = remember { Animatable(0f) } // where the pages are, in pages; at 0 the middle one fills the tile
+    var at by remember { mutableIntStateOf(0) } // the page in the middle
+    var raw by remember { mutableFloatStateOf(0f) } // where the finger has the pages
+    var pitch by remember { mutableFloatStateOf(1f) } // one page and the gap to the next, in pixels
+    val gap = with(LocalDensity.current) { 12.dp.toPx() }
+    val many = cards.size > 1
+    val planned = panel.planned?.second
+
+    suspend fun turn(by: Int, speed: Float = 0f) {
+        x.animateTo(-by.toFloat(), springOf(1f, 0.45f), speed) // from wherever they are, at the finger's speed
+        at += by
+        x.snapTo(x.value + by)
+    }
+    // A meal planned for today stays in front; otherwise a page turns by itself now and then.
+    LaunchedEffect(live, many, planned) {
+        while (live && many && planned == null) {
+            delay(FOOD_TURN_MS)
+            if (!x.isRunning) turn(1)
+        }
+    }
+    val drag = rememberDraggableState { delta ->
+        raw += delta / pitch
+        // Past half a page the neighbour becomes the middle one, so there is always a page on either side.
+        if (raw > 0.5f) { raw -= 1f; at -= 1 } else if (raw < -0.5f) { raw += 1f; at += 1 }
+        val to = raw
+        scope.launch { x.snapTo(to) }
+    }
+    Box(
+        modifier.onSizeChanged { pitch = it.width + gap }.draggable(
+            drag, Orientation.Horizontal, enabled = many,
+            onDragStarted = { raw = x.value },
+            onDragStopped = { velocity ->
+                val speed = velocity / pitch
+                turn(-(raw + project(speed)).roundToInt().coerceIn(-1, 1), speed) // where the flick was heading, one page at most
+            },
+        ),
+    ) {
+        for (slot in if (many) -1..1 else 0..0) {
+            val page = at + slot
+            key(page) {
+                FoodPage(
+                    panel, cards[Math.floorMod(page, cards.size)], slot,
+                    Modifier.fillMaxSize().graphicsLayer { translationX = ((slot + x.value) * pitch).roundToInt().toFloat() },
+                ) { scope.launch { turn(slot) } }
+            }
+        }
+    }
+}
+
+@Composable
+private fun FoodPage(panel: Panel, card: RecipeCard, slot: Int, modifier: Modifier, turn: () -> Unit) {
+    LaunchedEffect(card.id) { panel.want(card) }
+    val picture = panel.pictures[card.id]
+    val middle = slot == 0
+    val text = if (picture != null) Color.White else C.text // on the photo's shaded foot, or on plain glass until it is there
+    val today = card === panel.planned?.second
+    // A page at the edge turns to itself; only the middle one is a place for the knob.
+    Target(if (middle) "tile:recipes" else "food:$slot", { if (middle) panel.openCard(card) else turn() }, modifier, knob = middle, align = Alignment.BottomStart) {
+        Photo(picture, Modifier.matchParentSize(), 28.dp, shade = true)
+        Row(Modifier.fillMaxWidth().padding(20.dp), Arrangement.spacedBy(16.dp), Alignment.Bottom) {
+            Column(Modifier.weight(1f)) {
+                val start = panel.startAt(card).coerceAtLeast(0)
+                val plan = if (today) "Heute geplant  ·  ab ${start / 60}:${"%02d".format(start % 60)}  ·  " else ""
+                Label(plan + about(card), 16, color = text.copy(alpha = 0.82f), weight = FontWeight.Medium)
+                Label(card.title, 32, color = text, weight = FontWeight.Medium, lines = 2)
+            }
+            Target("food-all", panel::openRecipes, Modifier.height(48.dp), color = if (picture != null) Color.White.copy(alpha = 0.24f) else C.raised, shape = CircleShape, knob = middle, host = "tile:recipes") {
+                Label("Alle Rezepte", 16, Modifier.padding(horizontal = 20.dp), text, FontWeight.Medium)
             }
         }
     }
@@ -254,10 +382,13 @@ private fun Clock(panel: Panel, compact: Boolean) {
 
 /** A tile's frame: glass you can press, glass that only shows, or a lamp that is on. */
 @Composable
-private fun TileFrame(id: String, modifier: Modifier, onClick: (() -> Unit)?, available: Boolean = true, lit: Boolean = false, content: @Composable () -> Unit) {
+private fun TileFrame(
+    id: String, modifier: Modifier, onClick: (() -> Unit)?, available: Boolean = true, lit: Boolean = false, glass: Color? = null,
+    content: @Composable () -> Unit,
+) {
     val shape = RoundedCornerShape(28.dp)
     if (onClick != null) {
-        Target(id, onClick, modifier, available, if (lit) C.light else C.raised, shape) { content() }
+        Target(id, onClick, modifier, available, glass ?: if (lit) C.light else C.raised, shape) { content() }
     } else {
         Box(modifier.graphicsLayer { alpha = if (available) 1f else 0.4f }.glass(C.low, shape)) { content() }
     }
@@ -292,29 +423,94 @@ private fun TimerTile(panel: Panel, modifier: Modifier) {
     val left = if (LocalLive.current) panel.timerLeft else panel.timerEnd?.let { 0 }
     TileFrame("tile:timer", modifier, { panel.open("timer") }, lit = left != null) {
         if (left != null) {
-            TileText("timer", Color(0xFFE07A00), panel.timerName.ifEmpty { "Timer" }, clock(left), reading = true, lit = true)
+            TileText("timer", LIT, panel.timerName.ifEmpty { "Timer" }, clock(left), reading = true, lit = true)
         } else {
             TileText("timer", C.dim, "Timer", "Eier, Tee, Nudeln …", reading = false)
         }
     }
 }
 
+/** The radio from the home screen: on and off and the next station without opening anything; a touch beside the buttons opens the stations. */
 @Composable
 private fun RadioTile(panel: Panel, modifier: Modifier) {
     val radio = panel.radio
-    val station = radio.station
-    if (station == null) {
-        TileFrame("tile:radio", modifier, { panel.open("radio") }) { TileText("speaker", C.dim, "Radio", "Sender wählen", reading = false) }
-        return
-    }
-    TileFrame("tile:radio", modifier, { panel.open("radio") }, lit = true) {
+    val on = radio.station
+    val station = on ?: radio.last // what the button would switch on
+    val ink = if (on != null) C.ink else C.text
+    val soft = if (on != null) C.ink.copy(alpha = 0.64f) else C.dim
+    TileFrame("tile:radio", modifier, { panel.open("radio") }, lit = on != null) {
         Row(Modifier.fillMaxSize().padding(12.dp), Arrangement.spacedBy(12.dp), Alignment.CenterVertically) {
-            Art(radio.cover ?: radio.logos[station.name], Modifier.fillMaxHeight().aspectRatio(1f), 14.dp)
+            Box(Modifier.fillMaxHeight().aspectRatio(1f).background(C.low, RoundedCornerShape(16.dp)), Alignment.Center) {
+                Icon("speaker", color = C.faint)
+                // The station's logo, and over it the cover of the song once it is found.
+                Photo(radio.cover ?: station?.let { radio.logos[it.name] }, Modifier.matchParentSize(), 16.dp)
+            }
             Column(Modifier.weight(1f)) {
-                Label(station.name, 14, color = C.ink.copy(alpha = 0.64f))
-                Label(radio.title ?: if (radio.sounding) "läuft" else "verbindet …", 16, color = C.ink, weight = FontWeight.Medium, lines = 3)
+                Row(horizontalArrangement = Arrangement.spacedBy(8.dp), verticalAlignment = Alignment.CenterVertically) {
+                    if (radio.sounding) Playing(LIT)
+                    Label(if (on != null) on.name else "Radio", 14, color = soft)
+                }
+                val line = if (on == null) station?.name ?: "Kein Sender" else radio.title ?: if (radio.sounding) "läuft" else "verbindet …"
+                Label(line, 18, color = ink, weight = FontWeight.Medium, lines = 2)
+            }
+            if (on != null) {
+                Target("radio-next", { radio.skip(1) }, Modifier.size(56.dp), color = C.ink.copy(alpha = 0.08f), shape = CircleShape, host = "tile:radio") {
+                    Icon("skip", color = C.ink)
+                }
+            }
+            Target("radio-toggle", { if (on != null) radio.stop() else radio.resume() }, Modifier.size(64.dp), station != null, if (on != null) C.ink else C.accent, CircleShape, host = "tile:radio") {
+                Icon(if (on != null) "pause" else "play", color = if (on != null) C.light else C.ink, size = 28.dp)
             }
         }
+    }
+}
+
+/** The dishwasher from the home screen: what runs and how long it still takes; a touch opens its page. */
+@Composable
+private fun DishTile(panel: Panel, dish: Dish, modifier: Modifier) {
+    if (!dish.busy) {
+        // What it is short of shows here, so nobody has to open the page to find out.
+        val short = dish.supplies.filter { !it.ok }.joinToString(" · ") { "${it.name} ${it.text.lowercase()}" }
+        TileFrame("tile:dish", modifier, { panel.open("dish") }, glass = lerp(C.raised, C.water, 0.14f)) {
+            TileText("drop", C.water, "Geschirrspüler", short.ifEmpty { dish.text }, reading = false)
+        }
+        return
+    }
+    val soft = C.ink.copy(alpha = 0.64f)
+    TileFrame("tile:dish", modifier, { panel.open("dish") }, glass = C.ice) {
+        Row(Modifier.fillMaxSize().padding(12.dp), Arrangement.spacedBy(16.dp), Alignment.CenterVertically) {
+            val photo = own("photo")
+            if (photo != null) {
+                Image(photo, null, Modifier.fillMaxHeight().aspectRatio(1f), contentScale = ContentScale.Fit)
+            } else {
+                Icon("drop", Modifier.padding(horizontal = 16.dp), C.water, 32.dp)
+            }
+            Column(Modifier.weight(1f)) {
+                Label("Geschirrspüler · ${dish.text}", 14, color = soft)
+                Label(listOfNotNull(dish.program, dish.phase).joinToString(" · ").ifEmpty { dish.text }, 20, color = C.ink, weight = FontWeight.Medium)
+                dish.progress?.let { Bar(it, C.water, Modifier.padding(top = 8.dp)) }
+            }
+            // Faster can still be chosen once it runs. The machine takes it one way only, so one touch is all there is.
+            var asked by remember { mutableStateOf(false) }
+            val fast = dish.options.firstOrNull { it.id == "variospeedplus" && it.available && !it.on }
+            if (fast != null && !asked) {
+                Target("dish-fast", { asked = true; panel.wash("option", fast.id) }, Modifier.height(56.dp), color = C.water, shape = CircleShape, host = "tile:dish") {
+                    Label(fast.name, 18, Modifier.padding(horizontal = 20.dp), C.ink, FontWeight.Medium)
+                }
+            }
+            dish.left?.let { Label(it, 28, Modifier.padding(end = 8.dp), C.ink, FontWeight.Medium) }
+        }
+    }
+}
+
+/** The fridge from the home screen: both temperatures, or the one thing that wants a look; a touch opens its page. */
+@Composable
+private fun FridgeTile(panel: Panel, fridge: Fridge, modifier: Modifier) {
+    val news = fridgeNews(panel, fridge)
+    val open = fridge.doorOpen
+    TileFrame("tile:fridge", modifier, { panel.open("fridge") }, lit = open, glass = if (open) null else lerp(C.raised, C.frost, 0.16f)) {
+        val set = "${frost(fridge.fridge)} · ${frost(fridge.freezer)}"
+        TileText("fridge", if (open) LIT else C.frost, "Kühlschrank", news ?: set, reading = news == null, lit = open)
     }
 }
 
@@ -324,7 +520,7 @@ private fun RecipesTile(panel: Panel, modifier: Modifier) {
     if (planned != null) {
         // Today's meal plan: what, and when to start so it is ready at dinner.
         val at = panel.startAt(planned.second).coerceAtLeast(0)
-        TileFrame("tile:recipes", modifier, panel::openPlanned) {
+        TileFrame("tile:recipes", modifier, { panel.openCard(planned.second) }) {
             TileText("calendar", C.accent, "Heute", "${planned.first.title} · ab ${at / 60}:${"%02d".format(at % 60)}", reading = false)
         }
         return
@@ -334,10 +530,20 @@ private fun RecipesTile(panel: Panel, modifier: Modifier) {
     }
 }
 
+private val DISHES = PICTURES.keys - "rinse"
+
+/** The programs that weigh and work out the rest; the drawing changes now and then. */
 @Composable
 private fun SmartTile(panel: Panel, modifier: Modifier) {
+    val dish by remember { derivedStateOf { DISHES.elementAt((panel.now / FOOD_TURN_MS % DISHES.size).toInt()) } }
     TileFrame("tile:smart", modifier, { panel.open("smart") }) {
-        TileText("spark", C.accent, "AI-Cooking", "Nudeln, Teig, Joghurt …", reading = false)
+        Column(Modifier.fillMaxSize().padding(16.dp), Arrangement.SpaceBetween) {
+            Picture(dish, size = 40.dp)
+            Column {
+                Label("AI-Cooking", 16, weight = FontWeight.Medium)
+                Label("Nudeln, Teig, Joghurt …", 14, color = C.dim)
+            }
+        }
     }
 }
 
@@ -364,7 +570,7 @@ private fun TileCard(panel: Panel, tile: Tile, modifier: Modifier) {
         else -> null
     }
     TileFrame("tile:${tile.id}", modifier, press, tile.available, lit) {
-        TileText(tile.icon, if (lit) Color(0xFFE07A00) else if (active) C.accent else C.dim, name, value, reading, lit)
+        TileText(tile.icon, if (lit) LIT else if (active) C.accent else C.dim, name, value, reading, lit)
     }
 }
 
@@ -543,7 +749,8 @@ fun Segments(names: List<String>, chosen: Int, ids: List<String>, free: Boolean 
         names.forEachIndexed { i, name ->
             val on = i == chosen
             Target(ids[i], { onChoose(i) }, Modifier.weight(1f).height(48.dp), free || on, if (on) C.high else Color.Transparent, CircleShape) {
-                Label(name, 16, color = if (on) C.text else C.dim, weight = FontWeight.Medium)
+                // Around sunset the glass is still bright when the text already is: then the chosen one is written in ink.
+                Label(name, 16, color = if (!on) C.dim else if (C.dark && C.high.alpha > 0.5f) C.ink else C.text, weight = FontWeight.Medium)
             }
         }
     }
@@ -675,7 +882,7 @@ private fun Alerts(panel: Panel, modifier: Modifier) {
                 alpha = shown.coerceIn(0f, 1f)
             }
             .fillMaxWidth()
-            .glass(Color(0xFFE07A00), RoundedCornerShape(32.dp))
+            .glass(LIT, RoundedCornerShape(32.dp))
             .padding(24.dp),
         Arrangement.spacedBy(16.dp),
         Alignment.CenterVertically,

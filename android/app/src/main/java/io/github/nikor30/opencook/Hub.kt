@@ -22,6 +22,94 @@ class Tile(
     val volume: Float? = null, // media players: 0–1
 )
 
+/** One extra of the dishwasher that can be switched on for the next run. */
+class DishOption(val id: String, val name: String, val on: Boolean, val available: Boolean)
+
+/** Something the dishwasher uses up, e.g. salt. [text]: how much is left; [ok] is false when it wants a refill. */
+class DishSupply(val name: String, val text: String, val ok: Boolean)
+
+/**
+ * How the dishwasher has been used. [starts] is the machine's own count; the rest is what the core
+ * has watched: runs and minutes of the last 30 days, the program run most, average forecasts in
+ * percent, the last run, and the tabs left in the box (null: nobody has counted a pack in).
+ */
+class DishStats(
+    val starts: Int?,
+    val monthRuns: Int,
+    val monthMin: Int,
+    val favourite: String?,
+    val energy: Int?,
+    val water: Int?,
+    val lastStart: Long?, // epoch milliseconds
+    val lastMin: Int?,
+    val tabsLeft: Int?,
+    val tabsPack: Int?,
+)
+
+/** "3:58 h" or "12 min". */
+fun span(minutes: Int) = if (minutes >= 60) "%d:%02d h".format(minutes / 60, minutes % 60) else "$minutes min"
+
+/** The dishwasher as the core reads it from Home Assistant. [state]: Home Connect's word, e.g. "run" or "finished". */
+class Dish(
+    val state: String,
+    val text: String,
+    val program: String?,
+    val phase: String?,
+    val remainingMin: Int?,
+    val progress: Float?, // 0–1
+    val doorOpen: Boolean?,
+    val power: Boolean?,
+    val canStart: Boolean,
+    val canAbort: Boolean,
+    val selected: String?,
+    val programs: List<Pair<String, String>>, // id to name; empty while nothing can be chosen
+    val options: List<DishOption>,
+    val notes: List<String>, // what the machine asks for, e.g. "Filter reinigen"
+    val supplies: List<DishSupply>,
+    val energy: Int?, // percent on the machine's own scale, forecast for the program
+    val water: Int?,
+    val careIn: Int?, // runs until it asks for its care program
+    val brand: String?,
+    val model: String?,
+    val startIn: Int?, // seconds the next start waits; null: cannot be set
+    val stats: DishStats?,
+) {
+    val running get() = state == "run" || state == "pause"
+
+    /** It does something or wants something: more than "ready" or "off". */
+    val busy get() = state != "ready" && state != "inactive"
+
+    val left get() = remainingMin?.let(::span)
+}
+
+/** One line of the fridge's diagnosis; [level]: ok, hint or bad. */
+class FridgeCheck(val name: String, val text: String, val level: String)
+
+/** When the fridge's coils want cleaning: [dueIn] of [total] days are left, null while the timer is not set; [cleaned]: the last time, if known. */
+class Coils(val months: Int, val cleaned: String?, val due: String?, val dueIn: Int?, val total: Int?)
+
+/** What the fridge has used: today, and per day on average over [days] full days. */
+class FridgeStats(val todayWh: Int, val todayOpenings: Int, val todayOpenS: Int, val days: Int, val dayWh: Int?, val dayOpenings: Int?)
+
+/** The fridge as the core reads it from Home Assistant. The temperatures are what is set: it does not tell what it measures. */
+class Fridge(
+    val fridge: Int?,
+    val freezer: Int?,
+    val fridgeRange: IntRange,
+    val freezerRange: IntRange,
+    val switches: Map<String, Boolean>, // express_cool, express_freeze, learner; only those it reports
+    val locked: Boolean, // its own buttons; can only be changed there
+    val air: String?, // the air filter's mode; null while the learner runs it
+    val airModes: List<String>,
+    val doorOpen: Boolean,
+    val doors: List<String>, // which ones: fridge, freezer
+    val openSince: Long?,
+    val checked: String?, // when it last answered a question
+    val checks: List<FridgeCheck>,
+    val coils: Coils?,
+    val stats: FridgeStats?,
+)
+
 /** The camera at the door, and whether the bell rang a moment ago. */
 class Door(val name: String, val ringing: Boolean, val rung: String?)
 
@@ -37,6 +125,8 @@ class HomeData(
     val alerts: List<String> = emptyList(),
     val shopping: Boolean = false,
     val lux: Float? = null, // light in the kitchen, when a sensor is chosen
+    val dish: Dish? = null,
+    val fridge: Fridge? = null,
 )
 
 /** A recipe as the list shows it. */
@@ -122,6 +212,84 @@ class Hub(private val base: () -> String) {
         volume = if (t.isNull("volume")) null else t.optDouble("volume").toFloat(),
     )
 
+    private fun dish(d: JSONObject): Dish {
+        fun flag(key: String) = if (d.isNull(key)) null else d.optBoolean(key)
+        val programs = d.optJSONArray("programs")
+        val options = d.optJSONArray("options")
+        val notes = d.optJSONArray("notes")
+        val supplies = d.optJSONArray("supplies")
+        fun count(key: String) = if (d.isNull(key)) null else d.optInt(key)
+        return Dish(
+            state = d.optString("state"),
+            text = d.optString("text"),
+            program = d.text("program"),
+            phase = d.text("phase"),
+            remainingMin = if (d.isNull("remaining_min")) null else d.optInt("remaining_min"),
+            progress = if (d.isNull("progress")) null else d.optDouble("progress").toFloat(),
+            doorOpen = flag("door_open"),
+            power = flag("power"),
+            canStart = d.optBoolean("can_start"),
+            canAbort = d.optBoolean("can_abort"),
+            selected = d.text("selected"),
+            programs = (0 until (programs?.length() ?: 0)).map { programs!!.getJSONObject(it).run { getString("id") to optString("name") } },
+            options = (0 until (options?.length() ?: 0)).map {
+                options!!.getJSONObject(it).run { DishOption(getString("id"), optString("name"), optBoolean("on"), optBoolean("available")) }
+            },
+            notes = (0 until (notes?.length() ?: 0)).map { notes!!.getString(it) },
+            supplies = (0 until (supplies?.length() ?: 0)).map {
+                supplies!!.getJSONObject(it).run { DishSupply(optString("name"), optString("text"), optBoolean("ok")) }
+            },
+            energy = count("energy"),
+            water = count("water"),
+            careIn = count("care_in"),
+            brand = d.text("brand"),
+            model = d.text("model"),
+            startIn = count("start_in_s"),
+            stats = d.optJSONObject("stats")?.run {
+                fun whole(key: String) = if (isNull(key)) null else optInt(key)
+                DishStats(
+                    starts = whole("starts"),
+                    monthRuns = optInt("month_runs"),
+                    monthMin = optInt("month_min"),
+                    favourite = text("favourite"),
+                    energy = whole("energy"),
+                    water = whole("water"),
+                    lastStart = text("last_start")?.let { runCatching { java.time.Instant.parse(it).toEpochMilli() }.getOrNull() },
+                    lastMin = whole("last_min"),
+                    tabsLeft = whole("tabs_left"),
+                    tabsPack = whole("tabs_pack"),
+                )
+            },
+        )
+    }
+
+    private fun fridge(f: JSONObject): Fridge {
+        fun JSONObject.whole(key: String) = if (isNull(key)) null else optInt(key)
+        fun JSONObject.list(key: String) = optJSONArray(key)?.let { a -> (0 until a.length()).map { a.getString(it) } }.orEmpty()
+        fun range(key: String) = f.getJSONArray(key).let { it.getInt(0)..it.getInt(1) }
+        val switches = f.optJSONObject("switches") ?: JSONObject()
+        val checks = f.optJSONArray("checks") ?: JSONArray()
+        return Fridge(
+            fridge = f.whole("fridge"),
+            freezer = f.whole("freezer"),
+            fridgeRange = range("fridge_range"),
+            freezerRange = range("freezer_range"),
+            switches = switches.keys().asSequence().associateWith { switches.optBoolean(it) },
+            locked = f.optBoolean("locked"),
+            air = f.text("air"),
+            airModes = f.list("air_modes"),
+            doorOpen = f.optBoolean("door_open"),
+            doors = f.list("doors"),
+            openSince = f.text("open_since")?.let { runCatching { OffsetDateTime.parse(it).toInstant().toEpochMilli() }.getOrNull() },
+            checked = f.text("checked"),
+            checks = (0 until checks.length()).map { checks.getJSONObject(it).run { FridgeCheck(optString("name"), optString("text"), optString("level")) } },
+            coils = f.optJSONObject("coils")?.run { Coils(optInt("months"), text("cleaned"), text("due"), whole("due_in"), whole("total")) },
+            stats = f.optJSONObject("stats")?.run {
+                FridgeStats(optInt("today_wh"), optInt("today_openings"), optInt("today_open_s"), optInt("days"), whole("day_wh"), whole("day_openings"))
+            },
+        )
+    }
+
     fun home(): HomeData {
         val view = JSONObject(call("/api/home"))
         val tiles = view.optJSONArray("tiles")
@@ -133,6 +301,8 @@ class Hub(private val base: () -> String) {
             alerts = view.optJSONArray("alerts")?.let { a -> (0 until a.length()).map { a.getString(it) } }.orEmpty(),
             shopping = view.optBoolean("shopping"),
             lux = if (view.isNull("lux")) null else view.optDouble("lux").toFloat(),
+            dish = view.optJSONObject("dishwasher")?.let(::dish),
+            fridge = view.optJSONObject("fridge")?.let(::fridge),
         )
     }
 
@@ -166,6 +336,16 @@ class Hub(private val base: () -> String) {
 
     /** The current picture of the camera at the door (JPEG or PNG). */
     fun doorImage(): ByteArray = bytes("/api/home/door/image")
+
+    /** [action]: start, abort, power, program (with its id) or option (with its id). */
+    fun wash(action: String, value: String) {
+        call("/api/home/dishwasher", "POST", JSONObject().put("action", action).put("value", value))
+    }
+
+    /** [action]: fridge or freezer (degrees), switch, air, diagnose, cleaned or months. */
+    fun chill(action: String, value: String) {
+        call("/api/home/fridge", "POST", JSONObject().put("action", action).put("value", value))
+    }
 
     fun press(entityId: String) {
         call("/api/home/press", "POST", JSONObject().put("entity_id", entityId))

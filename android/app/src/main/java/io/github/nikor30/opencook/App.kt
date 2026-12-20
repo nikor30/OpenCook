@@ -23,6 +23,8 @@ class App : Application() {
     lateinit var hub: Hub
     lateinit var panel: Panel
     lateinit var radio: Radio
+    lateinit var sony: Sony
+    lateinit var hoto: Hoto
     private var api: Api? = null
     private val main = Handler(Looper.getMainLooper())
     private val tone by lazy { runCatching { ToneGenerator(AudioManager.STREAM_MUSIC, 90) }.getOrNull() }
@@ -40,13 +42,19 @@ class App : Application() {
         if (prefs.contains("pot_g")) cooker.emptyG = prefs.getInt("pot_g", 0) + prefs.getInt("lid_g", 0)
         control = Control(cooker)
         hub = Hub { core }
-        radio = Radio(this)
+        sony = Sony({ main.post(it) })
+        radio = Radio(this, sony)
+        hoto = Hoto(this, prefs)
         panel = Panel(this)
+        hoto.onAwake = panel::scaleAwake
+        hoto.chime = { attention(ToneGenerator.TONE_PROP_ACK) }
         cooker.onChange = { main.post(panel::sync) }
         cooker.onDry = { stopped, left, fill -> main.post { panel.dry(stopped, left, fill) } }
         control.onChange = { main.post(panel::sync) }
         cooker.start()
-        api = Api(PORT, control, radio).also { runCatching { it.start(5000, true) } }
+        api = Api(PORT, control, radio, sony).also { runCatching { it.start(5000, true) } }
+        sony.listen()
+        hoto.start()
         startForegroundService(Intent(this, KeepAlive::class.java))
     }
 

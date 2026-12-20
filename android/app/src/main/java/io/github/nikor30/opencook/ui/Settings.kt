@@ -42,13 +42,14 @@ import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import io.github.nikor30.opencook.App
+import io.github.nikor30.opencook.Radio
 import io.github.nikor30.opencook.Station
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.withContext
 
 /** The cooker's own tiles, in the order the home screen shows them. */
-private val OWN = listOf("scale" to "Waage", "timer" to "Timer", "radio" to "Radio", "recipes" to "Rezepte", "smart" to "AI-Cooking", "door" to "Türkamera")
+private val OWN = listOf("scale" to "Waage", "hoto" to "Küchenwaage", "timer" to "Timer", "radio" to "Radio", "dish" to "Geschirrspüler", "fridge" to "Kühlschrank", "recipes" to "Rezepte", "smart" to "AI-Cooking", "door" to "Türkamera")
 private val DAYS = listOf("Mo", "Di", "Mi", "Do", "Fr", "Sa", "So")
 
 @Composable
@@ -142,6 +143,11 @@ private fun ColumnScope.StationsPage(panel: Panel) {
         said = if (answer.isFailure) "Das Senderverzeichnis antwortet nicht" else if (found.isEmpty()) "Nichts gefunden" else null
     }
     Page {
+        radio.speaker?.let { speaker ->
+            Group("Das Radio spielt über")
+            Toggle("output-bluetooth", speaker, "wird dafür eingeschaltet", radio.output == Radio.BLUETOOTH) { radio.outputTo(Radio.BLUETOOTH) }
+            Toggle("output-local", "Lautsprecher im Gerät", "$speaker bleibt verbunden und steuerbar", radio.output == Radio.LOCAL) { radio.outputTo(Radio.LOCAL) }
+        }
         Group("Deine Sender")
         val list = radio.stations
         list.forEachIndexed { i, station ->
@@ -209,7 +215,7 @@ private fun ColumnScope.WakePage(panel: Panel) {
                 repeat(3 - row.size) { Spacer(Modifier.weight(1f)) }
             }
         }
-        Label("Der Wecker ruft zuerst den Bluetooth-Lautsprecher; meldet der sich nicht, spielt das Gerät selbst. Aus geht es im Radio.", 14, Modifier.padding(top = 12.dp), C.faint, lines = 3)
+        Label("Der Wecker spielt dort, wo das Radio spielt. Ein Bluetooth-Lautsprecher wird dafür geweckt; meldet er sich nicht, spielt das Gerät selbst.", 14, Modifier.padding(top = 12.dp), C.faint, lines = 3)
     }
 }
 

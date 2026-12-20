@@ -41,4 +41,41 @@ class RadioTest {
         assertFalse(sameSong("Nachrichten", "", "Nachrichten"))
         assertEquals("You Wish Nightmares On Wax Mozez", searchTerm("\"You Wish \" von Nightmares On Wax feat. Mozez"))
     }
+
+    @Test
+    fun splitsATitleIntoSongAndArtist() {
+        assertEquals("China Girl" to "David Bowie", nowPlaying("David Bowie - China Girl", "hr3"))
+        assertEquals("You Wish" to "Nightmares On Wax feat. Mozez", nowPlaying("\"You Wish \" von Nightmares On Wax feat. Mozez"))
+        assertEquals("Wir lieben Bayern" to null, nowPlaying("ANTENNE BAYERN - Wir lieben Bayern", "Antenne Bayern")) // the station about itself
+        assertEquals("Nachrichten" to null, nowPlaying("Nachrichten", "hr3"))
+        assertEquals(null to null, nowPlaying(null))
+    }
+
+    @Test
+    fun asksTheDirectoryForAHifiStationInWiderAndWiderWords() {
+        assertEquals(listOf("ROCK ANTENNE BAY", "ROCKANTENNEBAY", "ROCK ANTENNE"), logoQueries("ROCK ANTENNE BAY")) // "ROCK" alone says too little
+        assertEquals(listOf("ARABELLA"), logoQueries("ARABELLA M_NCHEN"))
+        assertEquals(listOf("RADIO 2DAY", "RADIO2DAY"), logoQueries("RADIO 2DAY")) // never just "RADIO"
+        assertEquals(listOf("BR24"), logoQueries("BR24"))
+    }
+
+    @Test
+    fun picksTheLikeliestLogo() {
+        val found = listOf(
+            "HYPERTECHNO High Energy Club" to "https://i.example/hyper.png",
+            "Sunshine Live Hardstyle" to "https://images.sunshine-live.de/hardstyle.jpg",
+            "Sunshine Live" to "https://upload.wikimedia.org/Sunshine_live_Logo.svg.png",
+            "Sunshine Live Classics" to "https://images.sunshine-live.de/logo.svg",
+            "Moonshine" to "https://moon.example/icon.png",
+        )
+        assertEquals(
+            listOf("https://upload.wikimedia.org/Sunshine_live_Logo.svg.png", "https://images.sunshine-live.de/hardstyle.jpg"),
+            rankLogos("SUNSHINE LIVE", found),
+        )
+        val gong = listOf(
+            "Radio Gong 96.3 - Chill" to "https://www.radiogong.de/streams/CHILL.webp",
+            "Radio Gong 96.3 München - Akustic Covers" to "https://www.radiogong.de/favicons/apple-touch-icon-144x144.png",
+        )
+        assertEquals("https://www.radiogong.de/favicons/apple-touch-icon-144x144.png", rankLogos("Gong 96.3", gong).first())
+    }
 }

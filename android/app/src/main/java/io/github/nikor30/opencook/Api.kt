@@ -1,5 +1,7 @@
 package io.github.nikor30.opencook
 
+import android.os.Handler
+import android.os.Looper
 import android.util.Log
 import fi.iki.elonen.NanoHTTPD
 import io.github.nikor30.opencook.driver.Change
@@ -16,6 +18,9 @@ import java.io.DataInputStream
 import java.net.HttpURLConnection
 import java.net.URL
 import java.time.Instant
+import java.util.concurrent.ExecutionException
+import java.util.concurrent.FutureTask
+import java.util.concurrent.TimeUnit
 
 /**
  * The cooker's API on the network, with the same paths and JSON as the OpenCook core, so the
@@ -24,8 +29,9 @@ import java.time.Instant
  * Nobody on the network is "at the cooker": a start, a resume or turning something up only
  * becomes a request that waits on the screen (202), and nothing here can confirm it.
  */
-class Api(port: Int, private val control: Control, private val radio: Radio) : NanoHTTPD(port) {
+class Api(port: Int, private val control: Control, private val radio: Radio, private val sony: Sony) : NanoHTTPD(port) {
     private val cooker = control.cooker
+    private val main = Handler(Looper.getMainLooper())
 
     override fun serve(session: IHTTPSession): Response = try {
         route(session)
@@ -45,6 +51,8 @@ class Api(port: Int, private val control: Control, private val radio: Radio) : N
                 "/api/state" -> json(stateJson(cooker.state))
                 "/api/control" -> view()
                 "/api/scale" -> json(scaleJson())
+                "/api/radio" -> json(onMain(radio::json))
+                "/api/sony" -> json(onMain(sony::json))
                 else -> error(Response.Status.NOT_FOUND, "Nicht gefunden.")
             }
         }
@@ -67,6 +75,9 @@ class Api(port: Int, private val control: Control, private val radio: Radio) : N
                 control.show(body.text("title"), text, body.int("duration_s") ?: 30)
             }
             "DELETE /api/control/message" -> view { control.dismiss() }
+            // No heat and no blade: the radio obeys the network without asking at the cooker.
+            "PUT /api/radio" -> json(onMain { tune(body); radio.json() })
+            "PUT /api/sony" -> json(onMain { hifi(body); sony.json() })
             else -> error(Response.Status.NOT_FOUND, "Nicht gefunden.")
         }
     }
@@ -87,6 +98,49 @@ class Api(port: Int, private val control: Control, private val radio: Radio) : N
         val every = connection.getHeaderField("icy-metaint")?.toIntOrNull() ?: 0
         val audio = if (every > 0) IcyStream(connection.inputStream, every, radio::heard) else connection.inputStream
         return newChunkedResponse(Response.Status.OK, connection.contentType ?: "audio/mpeg", audio)
+    }
+
+    private fun tune(b: JSONObject) {
+        b.text("output")?.let { if (it in Radio.OUTPUTS) radio.outputTo(it) else throw ControlError("Diese Ausgabe gibt es nicht.") }
+        b.text("station")?.let { name -> radio.play(radio.stations.firstOrNull { it.name == name } ?: throw ControlError("Diesen Sender gibt es nicht.")) }
+        b.int("skip")?.let(radio::skip)
+        b.flag("playing")?.let { if (it) radio.resume() else radio.stop() }
+        if (!b.isNull("volume")) radio.volumeTo(((b.get("volume") as? Number) ?: throw JSONException("volume")).toFloat().coerceIn(0f, 1f))
+    }
+
+    private fun hifi(b: JSONObject) {
+        // Asleep the hi-fi is not linked; asking it for Bluetooth sound wakes it, and it dials in again.
+        if (b.flag("on") == true && !sony.linked) return radio.toSpeaker()
+        if (!sony.linked) throw ControlError("Die Anlage ist nicht verbunden.")
+        if (b.flag("on") == false) return sony.off()
+        b.text("source")?.let { name ->
+            when (name) {
+                "bluetooth" -> sony.bluetooth()
+                "off" -> sony.off()
+                else -> sony.source(Sony.NAMES.entries.firstOrNull { it.value == name }?.key ?: throw ControlError("Diese Quelle gibt es nicht."))
+            }
+        }
+        b.int("volume")?.let { sony.volumeTo(it) }
+        b.int("preset")?.let(sony::preset)
+        b.int("store")?.let { if (!sony.store(it)) throw ControlError("Dort lässt sich gerade nichts speichern.") }
+        b.optJSONArray("swap")?.let { if (it.length() != 2 || !sony.swap(it.optInt(0), it.optInt(1))) throw ControlError("Diese Plätze lassen sich gerade nicht tauschen.") }
+        b.optJSONArray("curve")?.let { list -> sony.curve((0 until list.length()).map(list::optInt)) }
+        b.text("key")?.let { key -> sony.key(Sony.Key.entries.firstOrNull { it.name.equals(key, true) } ?: throw ControlError("Diese Taste gibt es nicht.")) }
+        b.flag("clear_audio")?.let(sony::clearAudio) // first: while the hi-fi picks the sound itself, its equalizer rests
+        b.int("eq")?.let(sony::eq)
+        b.flag("wide")?.let(sony::wide)
+        b.int("sleep")?.let(sony::sleep)
+    }
+
+    /** The radio and what the screen shows of it live on the main thread. */
+    private fun <T> onMain(run: () -> T): T {
+        val task = FutureTask(run)
+        main.post(task)
+        return try {
+            task.get(5, TimeUnit.SECONDS)
+        } catch (e: ExecutionException) {
+            throw e.cause ?: e
+        }
     }
 
     private fun body(s: IHTTPSession): JSONObject {
