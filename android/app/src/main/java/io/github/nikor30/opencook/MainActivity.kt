@@ -44,6 +44,7 @@ class MainActivity : ComponentActivity() {
 
     // For setting up and testing over adb: am start … --es link tcp:127.0.0.1:5300 --es core http://…
     // and --ef hour 13.5 to see the screen as at half past one (--ef hour -1 follows the clock again);
+    // --es day 2026-10-31 and --es weather snow dress the screen as on that day ("" for today's again);
     // --es open smart shows a sheet (only shows it: nothing starts);
     // --es hoto_mac … --es hoto_token … introduces the kitchen scale, --ei hoto_show 5234 pretends 523.4 g on it.
     private fun adopt(intent: Intent) {
@@ -51,6 +52,8 @@ class MainActivity : ComponentActivity() {
         val core = intent.getStringExtra("core")
         if (link != null || core != null) app.configure(link, core)
         if (intent.hasExtra("hour")) app.panel.hourOverride = intent.getFloatExtra("hour", 12f).takeIf { it in 0f..24f }
+        intent.getStringExtra("day")?.let { app.panel.dayOverride = runCatching { java.time.LocalDate.parse(it) }.getOrNull() }
+        intent.getStringExtra("weather")?.let { app.panel.weatherOverride = it.ifEmpty { null } }
         app.hoto.configure(intent.getStringExtra("hoto_mac") ?: "", intent.getStringExtra("hoto_token") ?: "")
         if (intent.hasExtra("hoto_show")) app.hoto.pretend(intent.getIntExtra("hoto_show", 0))
         intent.getStringExtra("open")?.let { app.panel.open(it) }

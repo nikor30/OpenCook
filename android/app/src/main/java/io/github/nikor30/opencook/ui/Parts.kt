@@ -300,22 +300,22 @@ fun Label(
 private val pictures = recent<Pair<String, Int>>()
 
 /** One of the coloured [PICTURES], painted once per size. */
+fun pictured(name: String, px: Int): ImageBitmap = pictures.getOrPut(name to px) {
+    painted(px, px) {
+        scale(px / 48f, px / 48f, Offset.Zero) {
+            for (l in PICTURES[name].orEmpty()) {
+                val path = PathParser().parsePathString(l.path).toPath()
+                if (l.stroke > 0f) drawPath(path, Color(l.color), style = Stroke(l.stroke, cap = StrokeCap.Round, join = StrokeJoin.Round))
+                else drawPath(path, Color(l.color))
+            }
+        }
+    }
+}
+
 @Composable
 fun Picture(name: String, modifier: Modifier = Modifier, size: Dp = 56.dp) {
     Canvas(modifier.size(size)) {
-        val px = this.size.width.roundToInt().coerceAtLeast(1)
-        val image = pictures.getOrPut(name to px) {
-            painted(px, px) {
-                scale(px / 48f, px / 48f, Offset.Zero) {
-                    for (l in PICTURES[name].orEmpty()) {
-                        val path = PathParser().parsePathString(l.path).toPath()
-                        if (l.stroke > 0f) drawPath(path, Color(l.color), style = Stroke(l.stroke, cap = StrokeCap.Round, join = StrokeJoin.Round))
-                        else drawPath(path, Color(l.color))
-                    }
-                }
-            }
-        }
-        drawImage(image)
+        drawImage(pictured(name, this.size.width.roundToInt().coerceAtLeast(1)))
     }
 }
 

@@ -106,6 +106,8 @@ fun PanelScreen(panel: Panel) {
             // The home screen steps back and fades as a sheet comes up, 1:1 with the sheet.
             val covered by remember { derivedStateOf { minOf(cook.value, settings.value, tools.value) < 0.001f || panel.guide != null } }
             CompositionLocalProvider(LocalLive provides (!covered && !panel.asleep)) {
+                Icing(panel)
+                Sky(panel)
                 Home(
                     panel,
                     Modifier.fillMaxSize().graphicsLayer {
@@ -376,8 +378,13 @@ private fun Clock(panel: Panel, compact: Boolean) {
         in 18..22 -> "Guten Abend"
         else -> "Gute Nacht"
     }
-    Label(time.format(now), if (compact) 120 else 216, Modifier.padding(top = if (compact) 0.dp else 16.dp), weight = FontWeight.Light)
-    Label("$greeting  ·  ${date.format(now)}", 20, Modifier.padding(bottom = if (compact) 8.dp else 40.dp), C.dim)
+    val occasion = panel.occasion
+    Row(Modifier.fillMaxWidth().padding(top = if (compact) 0.dp else 16.dp), Arrangement.SpaceBetween, Alignment.CenterVertically) {
+        Motifs(occasion?.look?.motifs?.take(2), false, compact)
+        Label(time.format(now), if (compact) 120 else 216, weight = FontWeight.Light)
+        Motifs(occasion?.look?.motifs?.drop(2), true, compact)
+    }
+    Label("${occasion?.greeting ?: greeting}  ·  ${date.format(now)}", 20, Modifier.padding(bottom = if (compact) 8.dp else 40.dp), C.dim)
 }
 
 /** A tile's frame: glass you can press, glass that only shows, or a lamp that is on. */
@@ -530,7 +537,7 @@ private fun RecipesTile(panel: Panel, modifier: Modifier) {
     }
 }
 
-private val DISHES = PICTURES.keys - "rinse"
+private val DISHES = PROGRAMS.map { it.picture }.toSet() - "rinse"
 
 /** The programs that weigh and work out the rest; the drawing changes now and then. */
 @Composable

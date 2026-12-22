@@ -246,6 +246,9 @@ private fun ColumnScope.ShowPage(panel: Panel) = Page {
     ) { panel.setLight(floor, !panel.lightAuto) }
     if (floor != null) Toggle("light-system", "Android regeln lassen", null, false) { panel.setLight(null, false) }
 
+    Group("Jahreszeit")
+    Toggle("seasons", "Feste und Jahreszeiten", "Farben und Bilder neben der Uhr, Schnee und Regen wie draußen", panel.seasons) { panel.changeSeasons(!panel.seasons) }
+
     Group("Waage einmessen")
     val parts = panel.scaleParts
     val step = panel.calStep

@@ -40,6 +40,8 @@ import io.github.nikor30.opencook.driver.Notice
 import io.github.nikor30.opencook.driver.Pending
 import io.github.nikor30.opencook.driver.Phase
 import io.github.nikor30.opencook.driver.SPEED_LEVELS
+import androidx.compose.ui.graphics.Color
+import java.time.LocalDate
 import java.util.Calendar
 import java.util.concurrent.Executors
 import kotlin.math.abs
@@ -1377,10 +1379,41 @@ class Panel(private val app: App) {
             daylight()
         }
 
+    // The time of year (Season.kt). For looking at it: am start … --es day 2026-10-31 --es weather snow ("" follows the calendar and the sky again).
+    var dayOverride: LocalDate? = null
+        set(value) {
+            field = value
+            daylight()
+        }
+    var weatherOverride by mutableStateOf<String?>(null)
+    var seasons by mutableStateOf(app.prefs.getBoolean("seasons", true))
+        private set
+    var occasion by mutableStateOf<Occasion?>(null) // null: switched off
+        private set
+
+    /** What falls behind the glass right now. */
+    val falls get() = occasion?.let { falling(weatherOverride ?: home?.weather?.icon, it.look) }
+
+    fun changeSeasons(on: Boolean) {
+        seasons = on
+        app.prefs.edit().putBoolean("seasons", on).apply()
+        daylight()
+    }
+
+    private var plain: Theme? = null // what the hour alone gives, and what it was dressed in: a new theme repaints all glass
+    private var dressed: Look? = null
+
     private fun daylight() {
         val time = Calendar.getInstance()
-        val (rise, set) = sun(time.get(Calendar.DAY_OF_YEAR), time.timeZone.getOffset(time.timeInMillis) / 3_600_000f)
-        C.theme = themeAt(hourOverride ?: (time.get(Calendar.HOUR_OF_DAY) + time.get(Calendar.MINUTE) / 60f), rise, set)
+        val day = dayOverride ?: LocalDate.now()
+        val (rise, set) = sun(day.dayOfYear, time.timeZone.getOffset(time.timeInMillis) / 3_600_000f)
+        val hour = themeAt(hourOverride ?: (time.get(Calendar.HOUR_OF_DAY) + time.get(Calendar.MINUTE) / 60f), rise, set)
+        val now = if (seasons) occasion(day) else null
+        if (now?.look !== occasion?.look || now?.greeting != occasion?.greeting) occasion = now
+        if (hour === plain && now?.look === dressed) return
+        plain = hour
+        dressed = now?.look
+        C.theme = now?.look?.let { hour.lit(Color(it.lamp), Color(it.corner), Color(it.herbs), it.wall?.map(::Color)) } ?: hour
     }
 
     private var ticks = 0

@@ -2,6 +2,7 @@ package io.github.nikor30.opencook.ui
 
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.lerp
+import androidx.compose.ui.graphics.luminance
 import kotlin.math.PI
 import kotlin.math.acos
 import kotlin.math.cos
@@ -29,6 +30,19 @@ class Theme(private val c: List<Color>) {
     val speed get() = c[17]
     val ok get() = c[18] // fresh green: go
     val danger get() = c[19] // tomato: stop
+
+    /** The same hour in the colours of a feast or a season: each light keeps its strength, the stove's stays the stove's. */
+    fun lit(lamp: Color, corner: Color, herbs: Color, wall: List<Color>? = null) = Theme(c.toMutableList().also {
+        if (wall != null) {
+            // Its own wall: top and bottom for a dark room, then for a bright one; in between as dark as the hour's.
+            val dark = (1f - c[0].luminance() / 0.75f).coerceIn(0f, 1f)
+            it[0] = lerp(wall[2], wall[0], dark)
+            it[1] = lerp(wall[3], wall[1], dark)
+        }
+        it[2] = lamp.copy(alpha = c[2].alpha)
+        it[3] = corner.copy(alpha = c[3].alpha)
+        it[5] = herbs.copy(alpha = c[5].alpha)
+    })
 
     /** Walls and glass blend; text and signal colours switch sides in the middle, so they never go grey. */
     fun mix(other: Theme, t: Float) = Theme(c.indices.map { if (it in SNAP) (if (t < 0.5f) c[it] else other.c[it]) else lerp(c[it], other.c[it], t) })
