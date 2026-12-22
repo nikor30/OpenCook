@@ -181,7 +181,11 @@
       // it waits there for a confirmation (presence rule).
       function startButton(view, control, step) {
         if (control.pending)
-          return el("span", { class: "muted" }, "Wartet auf Bestätigung am Gerät …");
+          return el(
+            "span",
+            { class: "muted" },
+            "Wartet auf Bestätigung am Gerät …",
+          );
         const s = view.settings;
         const job = {
           mode: "manual",
@@ -462,7 +466,9 @@
       let wakeLock = null;
       async function keepAwake() {
         try {
-          wakeLock = navigator.wakeLock ? await navigator.wakeLock.request("screen") : undefined;
+          wakeLock = navigator.wakeLock
+            ? await navigator.wakeLock.request("screen")
+            : undefined;
         } catch {}
       }
       document.addEventListener("visibilitychange", () => {

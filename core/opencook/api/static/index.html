@@ -75,7 +75,9 @@
         <pre id="raw"></pre>
       </section>
 
-      <p class="muted">Diese Seite zeigt nur an. Gesteuert wird auf der Startseite.</p>
+      <p class="muted">
+        Diese Seite zeigt nur an. Gesteuert wird auf der Startseite.
+      </p>
     </main>
 
     <script src="/static/nav.js"></script>
@@ -102,15 +104,17 @@
           "dot " + (!s.reachable ? "" : running ? "run" : "ok");
         $("status").textContent = !s.reachable
           ? "Nicht erreichbar (Standby?)"
-          : (s.status_label in STATUS_DE ? STATUS_DE[s.status_label] : withLabel(s.status, s.status_label));
+          : s.status_label in STATUS_DE
+            ? STATUS_DE[s.status_label]
+            : withLabel(s.status, s.status_label);
         $("updated").textContent =
           "Stand " + new Date(s.updated_at).toLocaleTimeString("de-DE");
         $("remaining").textContent = mmss(s.remaining_s);
-        $("cook_name").textContent = (s.cook_name != null ? s.cook_name : "–");
-        $("cook_id").textContent = (s.cook_id != null ? s.cook_id : "–");
+        $("cook_name").textContent = s.cook_name != null ? s.cook_name : "–";
+        $("cook_id").textContent = s.cook_id != null ? s.cook_id : "–";
         $("cook_type").textContent = withLabel(s.cook_type, s.cook_type_label);
         $("mode").textContent = withLabel(s.mode, s.mode_label);
-        $("fault").textContent = (s.fault != null ? s.fault : "–");
+        $("fault").textContent = s.fault != null ? s.fault : "–";
         $("raw").textContent = JSON.stringify(s.raw, null, 2);
       }
 

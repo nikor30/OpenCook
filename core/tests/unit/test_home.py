@@ -432,14 +432,12 @@ def test_warnings_and_the_shopping_list_are_chosen_in_the_settings(tmp_path: Pat
             json={"ha_alerts": ["binary_sensor.tuer"], "ha_shopping": "todo.Einkauf "},
         ).json()["settings"]
         home = c.get("/api/home").json()
-        codes = [
-            c.post("/api/home/shopping", json=body).status_code
-            for body in (
-                {"items": [" ", ""]},
-                {"items": []},
-                {"items": [" 500 g Mehl ", "", "Eier"]},
-            )
+        bodies: list[dict[str, list[str]]] = [
+            {"items": [" ", ""]},
+            {"items": []},
+            {"items": [" 500 g Mehl ", "", "Eier"]},
         ]
+        codes = [c.post("/api/home/shopping", json=body).status_code for body in bodies]
 
     assert bad == [422, 422]
     assert unset == 409

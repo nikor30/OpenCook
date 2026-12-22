@@ -32,7 +32,9 @@ def load(page) -> None:  # type: ignore[no-untyped-def]
 
 
 def focused(page) -> str:  # type: ignore[no-untyped-def]
-    return page.evaluate("document.activeElement.id || document.activeElement.textContent.trim()")
+    return str(
+        page.evaluate("document.activeElement.id || document.activeElement.textContent.trim()")
+    )
 
 
 def test_turning_moves_focus_and_wraps(page) -> None:  # type: ignore[no-untyped-def]

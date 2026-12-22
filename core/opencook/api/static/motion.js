@@ -2,7 +2,9 @@
 // grabbed mid-flight and carries on from where it is, at the speed it had.
 // Plain script for the device WebView (Chrome 74): no modules, no optional chaining or nullish coalescing.
 const Motion = (() => {
-  const mq = window.matchMedia ? window.matchMedia("(prefers-reduced-motion: reduce)") : null;
+  const mq = window.matchMedia
+    ? window.matchMedia("(prefers-reduced-motion: reduce)")
+    : null;
   const reduced = () => !!(mq && mq.matches);
 
   const active = new Set();
@@ -67,7 +69,10 @@ const Motion = (() => {
         this.value += this.velocity * h;
       }
       const scale = Math.max(1, Math.abs(this.target));
-      if (Math.abs(this.velocity) < 0.002 * scale && Math.abs(this.value - this.target) < 0.0005 * scale) {
+      if (
+        Math.abs(this.velocity) < 0.002 * scale &&
+        Math.abs(this.value - this.target) < 0.0005 * scale
+      ) {
         return this.jump(this.target, true);
       }
       this.onUpdate(this.value);
@@ -94,7 +99,8 @@ const Motion = (() => {
     add(value) {
       const now = performance.now();
       this.samples.push({ t: now, v: value });
-      while (this.samples.length > 2 && now - this.samples[0].t > 100) this.samples.shift();
+      while (this.samples.length > 2 && now - this.samples[0].t > 100)
+        this.samples.shift();
     }
     get() {
       const s = this.samples;

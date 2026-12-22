@@ -14,7 +14,9 @@ async function api(path, options = {}) {
     const detail = data.detail;
     const message = Array.isArray(detail)
       ? detail
-          .map((d) => String(d.msg != null ? d.msg : d).replace(/^Value error, /, ""))
+          .map((d) =>
+            String(d.msg != null ? d.msg : d).replace(/^Value error, /, ""),
+          )
           .join(" ")
       : detail;
     throw new Error(message || `Fehler ${response.status}`);
@@ -51,9 +53,11 @@ function ingredientText(ingredient) {
 // Replaces {i1} in a step text with "20 g Butter" (as text nodes, never HTML).
 function stepText(text, ingredients) {
   const byId = Object.fromEntries(ingredients.map((i) => [i.id, i]));
-  return (text != null ? text : "").split(/(\{[A-Za-z0-9_-]+\})/).map((part) => {
-    const hit = part.match(/^\{(.+)\}$/);
-    const id = hit && hit[1];
-    return byId[id] ? el("strong", {}, ingredientText(byId[id])) : part;
-  });
+  return (text != null ? text : "")
+    .split(/(\{[A-Za-z0-9_-]+\})/)
+    .map((part) => {
+      const hit = part.match(/^\{(.+)\}$/);
+      const id = hit && hit[1];
+      return byId[id] ? el("strong", {}, ingredientText(byId[id])) : part;
+    });
 }

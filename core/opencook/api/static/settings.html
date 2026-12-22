@@ -97,8 +97,9 @@
           <span class="muted"
             >Adresse der Brücke zu /dev/ttyS2 (host:port) oder der OpenCook-App
             auf dem Gerät (http://host:8080; dann steuert die App und der Server
-            liest nur mit). Leer: nur Anzeige, keine Steuerung. Die IP-Adresse oben bestimmt, welcher Bildschirm als „am
-            Gerät“ gilt und Starts bestätigen darf.</span
+            liest nur mit). Leer: nur Anzeige, keine Steuerung. Die IP-Adresse
+            oben bestimmt, welcher Bildschirm als „am Gerät“ gilt und Starts
+            bestätigen darf.</span
           >
         </div>
         <button type="submit" id="save">Speichern und verbinden</button>
@@ -319,7 +320,9 @@
             box.type = "checkbox";
             box.checked = chosen.includes(o.entity_id);
             box.disabled = !box.checked && chosen.length >= MAX_TILES;
-            box.addEventListener("change", () => toggleEntity(o.entity_id, box));
+            box.addEventListener("change", () =>
+              toggleEntity(o.entity_id, box),
+            );
             const text = document.createElement("span");
             const id = document.createElement("span");
             id.className = "muted";
@@ -331,12 +334,15 @@
             return row;
           });
         $("ha-list").replaceChildren(...rows);
-        $("ha-count").textContent = `${chosen.length} von höchstens ${MAX_TILES} gewählt.`;
+        $("ha-count").textContent =
+          `${chosen.length} von höchstens ${MAX_TILES} gewählt.`;
       }
 
       async function toggleEntity(id, box) {
         const before = chosen;
-        chosen = box.checked ? chosen.concat(id) : chosen.filter((c) => c !== id);
+        chosen = box.checked
+          ? chosen.concat(id)
+          : chosen.filter((c) => c !== id);
         try {
           await save({ ha_entities: chosen });
         } catch (err) {

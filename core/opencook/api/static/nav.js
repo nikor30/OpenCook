@@ -47,7 +47,8 @@ if (!Element.prototype.replaceChildren) {
   const FOCUSABLE =
     'a[href],button:not([disabled]),input:not([disabled]):not([type="hidden"]),select:not([disabled]),textarea:not([disabled]),[tabindex]:not([tabindex="-1"])';
   const ADJUSTABLE = 'input[type="number"],input[type="range"]';
-  const fire = (el, type) => el.dispatchEvent(new Event(type, { bubbles: true }));
+  const fire = (el, type) =>
+    el.dispatchEvent(new Event(type, { bubbles: true }));
 
   const KNOB_KEYS = ["F3", "F4", "F5"];
   // Nur Standardaktion unterdrücken (F5 = neu laden); ausgewertet wird auf keyup, weil die
@@ -81,12 +82,16 @@ if (!Element.prototype.replaceChildren) {
 
     // A page with layers (the panel's sheets) keeps the knob inside the top one via knobScope.
     const scope = window.knobScope ? window.knobScope() : document;
-    const items = [...scope.querySelectorAll(FOCUSABLE)].filter((x) => x.offsetParent !== null);
+    const items = [...scope.querySelectorAll(FOCUSABLE)].filter(
+      (x) => x.offsetParent !== null,
+    );
     if (!items.length) return;
     const i = items.indexOf(el);
     if (i < 0) {
       // Nothing focused yet: start at the layer's main control, not at whatever comes first.
-      const first = [...scope.querySelectorAll("[data-knob-first]")].find((x) => items.includes(x));
+      const first = [...scope.querySelectorAll("[data-knob-first]")].find((x) =>
+        items.includes(x),
+      );
       (first || items[step > 0 ? 0 : items.length - 1]).focus();
       return;
     }
@@ -94,6 +99,12 @@ if (!Element.prototype.replaceChildren) {
   });
 
   // Fokus verlassen beendet den Einstellmodus (z. B. nach Touch woanders).
-  document.addEventListener("pointerdown", () => document.documentElement.classList.remove("knob"));
-  document.addEventListener("focusout", (e) => e.target.removeAttribute && e.target.removeAttribute("data-knob-adjust"));
+  document.addEventListener("pointerdown", () =>
+    document.documentElement.classList.remove("knob"),
+  );
+  document.addEventListener(
+    "focusout",
+    (e) =>
+      e.target.removeAttribute && e.target.removeAttribute("data-knob-adjust"),
+  );
 })();

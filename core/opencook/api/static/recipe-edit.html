@@ -118,9 +118,25 @@
           <input type="text" id="tags" placeholder="mittag, vegetarisch" />
         </div>
         <div class="field" id="picture-field" hidden>
-          <label for="picture">Bild (JPEG, PNG oder WebP, höchstens 4 MB)</label>
-          <img id="picture-shown" alt="" hidden style="max-width: 240px; border-radius: 12px; display: block; margin-bottom: 8px" />
-          <input type="file" id="picture" accept="image/jpeg,image/png,image/webp" />
+          <label for="picture"
+            >Bild (JPEG, PNG oder WebP, höchstens 4 MB)</label
+          >
+          <img
+            id="picture-shown"
+            alt=""
+            hidden
+            style="
+              max-width: 240px;
+              border-radius: 12px;
+              display: block;
+              margin-bottom: 8px;
+            "
+          />
+          <input
+            type="file"
+            id="picture"
+            accept="image/jpeg,image/png,image/webp"
+          />
         </div>
       </section>
 
@@ -289,7 +305,12 @@
             {},
             "Temperatur °C (leer: ohne Hitze)",
             input(
-              { type: "number", min: 35, max: 150, value: m.temp_c != null ? m.temp_c : "" },
+              {
+                type: "number",
+                min: 35,
+                max: 150,
+                value: m.temp_c != null ? m.temp_c : "",
+              },
               (t) => (m.temp_c = num(t.value)),
             ),
           ),
@@ -299,7 +320,12 @@
             {},
             "Stufe (1–20, leer: aus)",
             input(
-              { type: "number", min: 1, max: 20, value: m.speed && m.speed.level != null ? m.speed.level : "" },
+              {
+                type: "number",
+                min: 1,
+                max: 20,
+                value: m.speed && m.speed.level != null ? m.speed.level : "",
+              },
               (t) => {
                 const level = num(t.value);
                 m.speed = level
@@ -316,7 +342,10 @@
             "label",
             { class: "check" },
             input(
-              { type: "checkbox", checked: !!m.speed && m.speed.direction === "reverse" },
+              {
+                type: "checkbox",
+                checked: !!m.speed && m.speed.direction === "reverse",
+              },
               (t) => {
                 if (m.speed)
                   m.speed.direction = t.checked ? "reverse" : "forward";
@@ -353,7 +382,12 @@
             {},
             "Menge in g",
             input(
-              { type: "number", min: 1, max: 5000, value: step.target_g != null ? step.target_g : "" },
+              {
+                type: "number",
+                min: 1,
+                max: 5000,
+                value: step.target_g != null ? step.target_g : "",
+              },
               (t) => (step.target_g = num(t.value)),
             ),
           ),
@@ -378,7 +412,7 @@
                 placeholder: "Anleitung, z. B. {i1} in den Topf geben.",
                 oninput: (e) => (step.text = e.target.value || null),
               },
-              (step.text != null ? step.text : ""),
+              step.text != null ? step.text : "",
             );
             const move = (delta) => {
               const [moved] = recipe.steps.splice(index, 1);
@@ -583,7 +617,12 @@
           headers: { "Content-Type": file.type },
         });
         if (response.ok) showPicture();
-        else show("error", (await response.json()).detail || "Das Bild wurde nicht gespeichert.");
+        else
+          show(
+            "error",
+            (await response.json()).detail ||
+              "Das Bild wurde nicht gespeichert.",
+          );
       });
 
       async function init() {
@@ -635,7 +674,7 @@
           addStep("machine");
         }
         $("title").value = recipe.title;
-        $("servings").value = (recipe.servings != null ? recipe.servings : "");
+        $("servings").value = recipe.servings != null ? recipe.servings : "";
         $("tags").value = recipe.tags.join(", ");
         renderIngredients();
         renderSteps();

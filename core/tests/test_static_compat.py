@@ -1,4 +1,4 @@
-"""The device WebView is Chrome 74: no `?.`, `??` or `??=` in the static UI (syntax error kills the whole script)."""
+"""The device WebView is Chrome 74: no `?.`, `??` or `??=` in the static UI (syntax error)."""
 
 import re
 from pathlib import Path

@@ -18,7 +18,8 @@
   --off: #636366;
   --danger: #ff453a;
   --radius: 22px;
-  --font: -apple-system, "SF Pro Text", Roboto, "Segoe UI", system-ui, sans-serif;
+  --font:
+    -apple-system, "SF Pro Text", Roboto, "Segoe UI", system-ui, sans-serif;
 }
 * {
   box-sizing: border-box;

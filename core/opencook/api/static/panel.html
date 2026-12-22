@@ -2,7 +2,10 @@
 <html lang="de">
   <head>
     <meta charset="utf-8" />
-    <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover" />
+    <meta
+      name="viewport"
+      content="width=device-width, initial-scale=1, viewport-fit=cover"
+    />
     <meta name="theme-color" content="#000000" />
     <title>OpenCook</title>
     <link rel="icon" href="/static/icons/live.svg" type="image/svg+xml" />
@@ -21,7 +24,8 @@
       <div class="home" id="home">
         <header class="statusbar">
           <button class="pill" id="pill" type="button">
-            <span class="dot" id="pill-dot"></span><span id="pill-text">Verbinde …</span>
+            <span class="dot" id="pill-dot"></span
+            ><span id="pill-text">Verbinde …</span>
           </button>
           <div class="weather" id="weather" hidden></div>
         </header>
@@ -38,19 +42,48 @@
 
         <nav class="dock" aria-label="Bereiche">
           <button class="primary" id="open-cook" type="button" data-knob-first>
-            <svg viewBox="0 0 24 24" aria-hidden="true" data-icon="cook"></svg>Kochen
+            <svg viewBox="0 0 24 24" aria-hidden="true" data-icon="cook"></svg
+            >Kochen
           </button>
-          <a href="/recipes"><svg viewBox="0 0 24 24" aria-hidden="true" data-icon="recipes"></svg>Rezepte</a>
-          <a href="/stats"><svg viewBox="0 0 24 24" aria-hidden="true" data-icon="stats"></svg>Statistik</a>
-          <a href="/settings"><svg viewBox="0 0 24 24" aria-hidden="true" data-icon="settings"></svg>Einstellungen</a>
+          <a href="/recipes"
+            ><svg
+              viewBox="0 0 24 24"
+              aria-hidden="true"
+              data-icon="recipes"
+            ></svg
+            >Rezepte</a
+          >
+          <a href="/stats"
+            ><svg viewBox="0 0 24 24" aria-hidden="true" data-icon="stats"></svg
+            >Statistik</a
+          >
+          <a href="/settings"
+            ><svg
+              viewBox="0 0 24 24"
+              aria-hidden="true"
+              data-icon="settings"
+            ></svg
+            >Einstellungen</a
+          >
         </nav>
       </div>
 
       <!-- Cooking: one dial for the selected value, driven by touch or the knob -->
-      <section class="sheet" id="cook" role="dialog" aria-label="Kochen" aria-hidden="true">
+      <section
+        class="sheet"
+        id="cook"
+        role="dialog"
+        aria-label="Kochen"
+        aria-hidden="true"
+      >
         <header class="grab" id="cook-grab">
           <h1 id="cook-title">Kochen</h1>
-          <button class="round" id="close-cook" type="button" aria-label="Schließen">
+          <button
+            class="round"
+            id="close-cook"
+            type="button"
+            aria-label="Schließen"
+          >
             <svg viewBox="0 0 24 24" aria-hidden="true" data-icon="down"></svg>
           </button>
         </header>
@@ -58,8 +91,21 @@
         <div class="sheet-body">
           <div class="dial" id="dial">
             <svg viewBox="0 0 200 200" aria-hidden="true">
-              <circle class="track" cx="100" cy="100" r="88" transform="rotate(135 100 100)" />
-              <circle class="arc" id="arc" cx="100" cy="100" r="88" transform="rotate(135 100 100)" />
+              <circle
+                class="track"
+                cx="100"
+                cy="100"
+                r="88"
+                transform="rotate(135 100 100)"
+              />
+              <circle
+                class="arc"
+                id="arc"
+                cx="100"
+                cy="100"
+                r="88"
+                transform="rotate(135 100 100)"
+              />
               <circle class="actual" id="actual" r="3.2" cx="100" cy="12" />
               <circle class="thumb" id="thumb" r="5.5" cx="100" cy="12" />
             </svg>
@@ -72,17 +118,38 @@
 
           <div class="params">
             <label class="param" data-param="time">
-              <input id="p-time" type="range" min="0" step="1" aria-label="Zeit" data-knob-first />
+              <input
+                id="p-time"
+                type="range"
+                min="0"
+                step="1"
+                aria-label="Zeit"
+                data-knob-first
+              />
               <span class="k">Zeit</span><span class="v" id="v-time"></span>
               <span class="bar"><i id="b-time"></i></span>
             </label>
             <label class="param" data-param="temp">
-              <input id="p-temp" type="range" min="0" step="1" aria-label="Temperatur" />
-              <span class="k">Temperatur</span><span class="v" id="v-temp"></span>
+              <input
+                id="p-temp"
+                type="range"
+                min="0"
+                step="1"
+                aria-label="Temperatur"
+              />
+              <span class="k">Temperatur</span
+              ><span class="v" id="v-temp"></span>
               <span class="bar"><i id="b-temp"></i></span>
             </label>
             <label class="param" data-param="speed">
-              <input id="p-speed" type="range" min="0" max="20" step="1" aria-label="Stufe" />
+              <input
+                id="p-speed"
+                type="range"
+                min="0"
+                max="20"
+                step="1"
+                aria-label="Stufe"
+              />
               <span class="k">Stufe</span><span class="v" id="v-speed"></span>
               <span class="bar"><i id="b-speed"></i></span>
             </label>
@@ -96,11 +163,25 @@
             </div>
           </div>
           <div class="options">
-            <button class="chip" id="reverse" type="button" aria-pressed="false">
-              <svg viewBox="0 0 24 24" aria-hidden="true" data-icon="reverse"></svg>Linkslauf
+            <button
+              class="chip"
+              id="reverse"
+              type="button"
+              aria-pressed="false"
+            >
+              <svg
+                viewBox="0 0 24 24"
+                aria-hidden="true"
+                data-icon="reverse"
+              ></svg
+              >Linkslauf
             </button>
             <button class="chip" id="tare" type="button">
-              <svg viewBox="0 0 24 24" aria-hidden="true" data-icon="scale"></svg>
+              <svg
+                viewBox="0 0 24 24"
+                aria-hidden="true"
+                data-icon="scale"
+              ></svg>
               <span id="weight">– g</span><span class="chip-action">Tara</span>
             </button>
           </div>
@@ -113,14 +194,26 @@
       <div class="scrim" id="scrim"></div>
 
       <!-- A start asked for from elsewhere (phone, Home Assistant): someone at the device decides -->
-      <section class="sheet confirm" id="confirm" role="alertdialog" aria-labelledby="confirm-title" aria-hidden="true">
-        <div class="confirm-icon"><svg viewBox="0 0 24 24" aria-hidden="true" data-icon="cook"></svg></div>
+      <section
+        class="sheet confirm"
+        id="confirm"
+        role="alertdialog"
+        aria-labelledby="confirm-title"
+        aria-hidden="true"
+      >
+        <div class="confirm-icon">
+          <svg viewBox="0 0 24 24" aria-hidden="true" data-icon="cook"></svg>
+        </div>
         <h1 id="confirm-title"></h1>
         <p class="confirm-what" id="confirm-what"></p>
-        <p class="confirm-note">Deckel zu und Hände weg? Dann am Gerät bestätigen.</p>
+        <p class="confirm-note">
+          Deckel zu und Hände weg? Dann am Gerät bestätigen.
+        </p>
         <div class="countdown"><i id="confirm-bar"></i></div>
         <div class="actions">
-          <button class="neutral" id="confirm-no" type="button" data-knob-first>Ablehnen</button>
+          <button class="neutral" id="confirm-no" type="button" data-knob-first>
+            Ablehnen
+          </button>
           <button class="go" id="confirm-yes" type="button">Starten</button>
         </div>
       </section>

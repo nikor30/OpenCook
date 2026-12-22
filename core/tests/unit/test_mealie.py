@@ -100,7 +100,7 @@ def test_unchanged_recipes_are_not_fetched_again_and_deleted_ones_go() -> None:
 
 def test_a_recipe_without_steps_is_skipped() -> None:
     store = RecipeStore.in_memory()
-    empty = copy.deepcopy(SOUP) | {"recipeInstructions": []}
+    empty: dict[str, Any] = copy.deepcopy(SOUP) | {"recipeInstructions": []}
     report, _ = run(store, [empty])
     assert report.failed == ["Suppe"]
     assert store.list() == []

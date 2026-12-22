@@ -18,7 +18,7 @@ ignore = ["RUF001", "RUF002", "RUF003"]
 python_version = "3.12"
 strict = true
 files = ["core/opencook", "core/tests", "tools"]
-mypy_path = ["core"]
+mypy_path = ["core", "core/tests/unit"]
 explicit_package_bases = true
 
 [[tool.mypy.overrides]]

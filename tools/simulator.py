@@ -23,7 +23,12 @@ def main() -> None:
     parser = argparse.ArgumentParser(description=__doc__.splitlines()[0])
     parser.add_argument("--weight", type=int, default=253)
     parser.add_argument("--pour", action="store_true", help="the weight rises and falls by itself")
-    parser.add_argument("--fast", type=float, default=1.0, help="runs pass this many times faster (walk through recipes)")
+    parser.add_argument(
+        "--fast",
+        type=float,
+        default=1.0,
+        help="runs pass this many times faster",
+    )
     args = parser.parse_args()
     with C3osSimulator(live=True) as sim:
         if args.fast != 1.0:
