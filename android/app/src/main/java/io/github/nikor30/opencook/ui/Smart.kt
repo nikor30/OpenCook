@@ -9,10 +9,8 @@ import androidx.compose.foundation.layout.fillMaxHeight
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.padding
-import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
-import androidx.compose.foundation.verticalScroll
 import androidx.compose.runtime.Composable
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
@@ -180,7 +178,7 @@ fun ColumnScope.SmartSheet(panel: Panel, grab: Modifier) {
         return
     }
     Label("Bimbi schreibt das Rezept selbst und führt dich durch. Zeiten sind Startwerte.", 18, Modifier.padding(bottom = 12.dp), C.dim, lines = 2)
-    Column(Modifier.weight(1f).fillMaxWidth().verticalScroll(rememberScrollState()), Arrangement.spacedBy(12.dp)) {
+    Scroll(Modifier.weight(1f).fillMaxWidth(), arrange = Arrangement.spacedBy(12.dp)) {
         for ((group, programs) in GROUPS) {
             Label(group, 20, Modifier.padding(top = 8.dp, start = 4.dp), C.dim, weight = FontWeight.SemiBold)
             programs.chunked(2).forEach { pair ->

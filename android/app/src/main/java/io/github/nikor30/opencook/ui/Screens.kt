@@ -86,6 +86,7 @@ private val FAULTS = mapOf(
     14 to "Der Deckel lässt sich nicht verriegeln",
     29 to "Die Waage meldet einen Fehler",
 )
+fun faultText(fault: Int) = FAULTS[fault] ?: "Das Gerät meldet Fehler $fault"
 private val TOGGLES = setOf("light", "switch", "fan", "input_boolean", "humidifier")
 private val quiet = MutableInteractionSource()
 private val LIT = Color(0xFFE07A00) // amber that still reads on a lit tile
@@ -620,8 +621,8 @@ private fun StepCard(panel: Panel, step: RecipeStep) {
 
 private fun shown(panel: Panel, p: Param): String = when (p) {
     Param.TIME -> clock(if (panel.countsDown) panel.state.remainingS ?: 0 else panel.value(p))
-    Param.TEMP -> if (panel.values(p) != null) degrees(panel.value(p)) else "aus"
-    Param.SPEED -> if (panel.runMode == "knead") "Kneten" else if (panel.values(p) != null) level(panel.value(p)) else "aus"
+    Param.TEMP -> if (panel.runMode == "knead") "aus" else degrees(panel.value(p))
+    Param.SPEED -> if (panel.runMode == "knead") "Kneten" else level(panel.value(p))
 }
 
 private fun tint(panel: Panel, p: Param) = when (p) {
@@ -729,6 +730,7 @@ fun How(panel: Panel, knobDoes: String, show: Boolean = true) {
     val text = when {
         !show -> ""
         panel.adjusting -> "Knopf drehen $knobDoes  ·  drücken geht weiter"
+        panel.onValue -> "Knopf drücken, dann drehen $knobDoes  ·  weiterdrehen geht vorbei"
         panel.ring -> "Knopf drehen wählt  ·  drücken bestätigt"
         else -> "Am Ring ziehen oder den Knopf drehen"
     }
@@ -740,7 +742,7 @@ private fun ParamTile(panel: Panel, p: Param, on: Boolean, modifier: Modifier) {
     val free = panel.values(p) != null
     val shape = RoundedCornerShape(28.dp)
     val part by animateFloatAsState(panel.fraction(p), springOf(1f, 0.3f), label = "bar")
-    Target(p.id, { panel.sel = p }, modifier.then(if (on) Modifier.border(2.dp, tint(panel, p), shape) else Modifier), free, if (on) C.high else C.raised, shape) {
+    Target(p.id, { panel.pick(p) }, modifier.then(if (on) Modifier.border(2.dp, tint(panel, p), shape) else Modifier), free, if (on) C.high else C.raised, shape) {
         Column(Modifier.fillMaxSize().padding(16.dp), Arrangement.SpaceBetween) {
             Label(p.label, 14, color = C.dim)
             Label(shown(panel, p), 32, weight = FontWeight.Medium)
@@ -782,7 +784,7 @@ private fun CookHint(panel: Panel) {
     val bad = panel.error.isNotEmpty() || phase == Phase.ERROR
     val hint = when {
         panel.error.isNotEmpty() -> panel.error.trimEnd('.')
-        phase == Phase.ERROR -> FAULTS[panel.state.fault] ?: "Das Gerät meldet Fehler ${panel.state.fault}"
+        phase == Phase.ERROR -> faultText(panel.state.fault)
         panel.job == null && phase != Phase.DONE -> panel.startProblem.ifEmpty { INSERT_HINTS[panel.mode] ?: "" }
         else -> ""
     }
@@ -805,6 +807,9 @@ private fun CookActions(panel: Panel) {
                 Action("stop", "Stopp", C.danger, Color.White, wide, onClick = panel::stop)
             }
             Phase.DONE, Phase.ERROR -> Action("ok", "OK", C.raised, C.text, wide, onClick = panel::stop)
+            // Out of touch in the middle of a run: it may still be heating, so the way to stop it stays.
+            Phase.OFFLINE -> if (panel.state.job != null) Action("stop", "Stopp", C.danger, Color.White, wide, onClick = panel::stop)
+            else Action("start", "Start", C.ok, C.ink, wide, false, panel::start)
             else -> Action("start", "Start", C.ok, C.ink, wide, !panel.busy && panel.startProblem.isEmpty(), panel::start)
         }
     }
@@ -910,6 +915,7 @@ private fun Toast(panel: Panel, modifier: Modifier) {
     }
     val shown by animateFloatAsState(if (notice != null) 1f else 0f, springOf(1f, 0.4f), label = "toast")
     if (shown < 0.01f) return
+    val place = spot("toast", notice != null, on = panel.layer) { panel.dismiss() } // over whatever is open
     Row(
         modifier
             .padding(20.dp)
@@ -919,6 +925,8 @@ private fun Toast(panel: Panel, modifier: Modifier) {
             }
             .fillMaxWidth()
             .glass(C.theme.solid, RoundedCornerShape(32.dp))
+            .then(place)
+            .ringed("toast", RoundedCornerShape(32.dp))
             .clickable(quiet, null) { panel.dismiss() }
             .padding(24.dp),
         Arrangement.spacedBy(16.dp),

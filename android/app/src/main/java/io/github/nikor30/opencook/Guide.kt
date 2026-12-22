@@ -1,5 +1,6 @@
 package io.github.nikor30.opencook
 
+import io.github.nikor30.opencook.driver.INSERT_MAX_SPEED
 import io.github.nikor30.opencook.driver.Job
 import io.github.nikor30.opencook.driver.SPEED_LEVELS
 import org.json.JSONArray
@@ -131,14 +132,17 @@ class Guide(
                 }
                 val items = claim(text, ingredients, keys, claimed)
                 val puts = TOOLS.filter { it.second.containsMatchIn(text) && !OFF.containsMatchIn(text) }.map { it.first }
-                val takes = TOOLS.filter { it.second.containsMatchIn(text) && OFF.containsMatchIn(text) }.map { it.first }
+                // An insert the recipe never says to take off, but this run is too fast for, has to come off now.
+                val level = machine?.optJSONObject("speed")?.let(::level) ?: 0
+                val takes = TOOLS.filter { it.second.containsMatchIn(text) && OFF.containsMatchIn(text) }.map { it.first } +
+                    inUse.filter { it !in puts && level > (INSERT_MAX_SPEED[INSERT_MODES[it]] ?: SPEED_LEVELS) }
                 inUse = (inUse - takes.toSet() + puts).distinct()
                 if (machine == null && text.startsWith("Währenddessen") && stages.lastOrNull()?.job != null) {
                     stages.last().meanwhile = text
                     continue
                 }
                 val optional = OPTIONAL.containsMatchIn(text)
-                val job = machine?.let { job(it, text, title(text)) }
+                val job = machine?.let { job(it, text, title(text), inUse) }
                 if (job != null) seconds += job.durationS
                 stages += Stage(
                     title = if (job != null) title(text) else "Handgriff",
@@ -192,18 +196,23 @@ class Guide(
         private fun hand(text: String, inUse: List<String>) =
             Stage("Handgriff", text, emptyList(), null, false, false, true, emptyList(), emptyList(), inUse)
 
-        private fun job(m: JSONObject, text: String, name: String): Job {
+        private val INSERT_MODES = mapOf("Schneebesen" to "whisk", "Klingenschutz" to "gentle")
+
+        private fun level(speed: JSONObject): Int {
+            val of = speed.optInt("of", SPEED_LEVELS).takeIf { it > 0 } ?: SPEED_LEVELS
+            return Math.round(speed.optInt("level") * SPEED_LEVELS / of.toFloat())
+        }
+
+        /** [inUse]: what is on the blades, from this step or an earlier one; its limit holds until it comes off. */
+        private fun job(m: JSONObject, text: String, name: String, inUse: List<String>): Job {
             val speed = m.optJSONObject("speed")
-            val of = speed?.optInt("of", SPEED_LEVELS)?.takeIf { it > 0 } ?: SPEED_LEVELS
-            val level = speed?.let { Math.round(it.optInt("level") * SPEED_LEVELS / of.toFloat()) }?.takeIf { it > 0 }
+            val level = speed?.let(::level)?.takeIf { it > 0 }
             val temp = if (m.isNull("temp_c")) null else m.optInt("temp_c").takeIf { it > 0 }
             val reverse = speed?.optString("direction") == "reverse"
             val duration = m.optInt("duration_s")
             val mode = when {
                 Regex("knetstufe|kneten|teig-modus", RegexOption.IGNORE_CASE).containsMatchIn(text) && temp == null -> "knead"
-                text.contains("Schneebesen", true) -> "whisk"
-                Regex("klingenschutz|mixerklingenabdeckung", RegexOption.IGNORE_CASE).containsMatchIn(text) -> "gentle"
-                else -> "manual"
+                else -> inUse.firstNotNullOfOrNull { INSERT_MODES[it] } ?: "manual"
             }
             return if (mode == "knead") Job("knead", duration, name = name) else Job(mode, duration, temp, level, reverse && level != null, name)
         }

@@ -15,10 +15,8 @@ import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
-import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
-import androidx.compose.foundation.verticalScroll
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.getValue
 import androidx.compose.ui.Alignment
@@ -167,7 +165,7 @@ private fun Zero(panel: Panel, modifier: Modifier) {
 private fun Stepper(panel: Panel, id: String, name: String, value: String, modifier: Modifier = Modifier, step: (Int) -> Unit) {
     val on = panel.ring && panel.focus == id
     Row(
-        modifier.fillMaxWidth().height(72.dp).then(spot(id)).glass(if (on) S.high else S.low, CircleShape, S).padding(horizontal = 8.dp),
+        modifier.fillMaxWidth().height(72.dp).then(spot(id)).glass(if (on) S.high else S.low, CircleShape, S).ringed(id, CircleShape, S).padding(horizontal = 8.dp),
         Arrangement.spacedBy(12.dp), Alignment.CenterVertically,
     ) {
         Target("$id-less", { step(-1) }, Modifier.size(56.dp), color = S.raised, shape = CircleShape, knob = false, own = S) { Icon("minus", color = S.text) }
@@ -198,7 +196,7 @@ private fun ColumnScope.Adding(panel: Panel) {
         if (w.items.isEmpty()) {
             Label("„Dazu“ merkt sich das Gewicht und stellt auf 0 für das nächste. „Abziehen“ nimmt es von der Summe weg.", 16, Modifier.padding(top = 4.dp), FAINT, lines = 3)
         } else {
-            Column(Modifier.weight(1f).verticalScroll(rememberScrollState())) {
+            Scroll(Modifier.weight(1f)) {
                 for (i in w.items.indices.reversed()) { // the newest is the one that may be wrong
                     Row(Modifier.fillMaxWidth().height(52.dp), Arrangement.spacedBy(16.dp), Alignment.CenterVertically) {
                         Label("${i + 1}.", 16, color = FAINT)

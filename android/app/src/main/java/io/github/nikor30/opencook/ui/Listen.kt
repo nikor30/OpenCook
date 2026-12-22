@@ -285,9 +285,7 @@ private fun Shelf(panel: Panel, edge: Int) {
     val playing = radio.station
     val scroll = rememberScrollState()
     val step = with(LocalDensity.current) { (CARD + 12.dp).roundToPx() }
-    // What the knob stands on, or else what is on, is brought into view.
-    val focus = panel.focus.takeIf { panel.ring }
-    val want = radio.stations.indexOfFirst { "station:${it.name}" == focus }.takeIf { it >= 0 } ?: radio.stations.indexOf(playing)
+    val want = radio.stations.indexOf(playing) // what is on is brought into view, and by itself what the knob stands on
     LaunchedEffect(want, scroll.viewportSize) { // again once the row knows how wide it is
         if (want >= 0) scroll.animateScrollTo((want * step - (scroll.viewportSize - step) / 2).coerceAtLeast(0), springOf(1f, 0.4f))
     }

@@ -45,16 +45,20 @@ class Control(val cooker: Cooker, private val now: () -> Long = System::currentT
     fun requestAdjust(change: Change, source: String): Boolean {
         change.validate()
         val job = cooker.job ?: throw ControlError("Es läuft kein von OpenCook gestarteter Lauf.")
-        if (raises(change, job)) return ask("adjust", null, change, source)
+        if (raises(change, job, cooker.state.remainingS ?: job.durationS)) return ask("adjust", null, change, source)
         cooker.adjust(change)
         return false
     }
 
     // ---- on the cooker's own screen ----
 
-    fun confirm() {
-        val request = pending ?: throw ControlError("Es gibt nichts zu bestätigen.")
-        hold(null)
+    /** [shown]: the request the hand said yes to; one that took its place meanwhile has to be asked again. */
+    fun confirm(shown: Pending? = pending) {
+        val request = synchronized(this) {
+            val now = pending ?: throw ControlError("Es gibt nichts zu bestätigen.")
+            if (now !== shown) throw ControlError("Die Anfrage hat sich geändert.")
+            now.also { held = null }
+        }
         onChange()
         when (request.action) {
             "start" -> cooker.start(request.job!!)
@@ -89,10 +93,10 @@ class Control(val cooker: Cooker, private val now: () -> Long = System::currentT
         const val PENDING_MS = 120_000L
 
         /** Whether a change turns heat or blade up, reverses the blade, or keeps it running longer. */
-        fun raises(change: Change, job: Job) =
+        fun raises(change: Change, job: Job, leftS: Int = job.durationS) =
             (change.tempC != null && change.tempC > (job.tempC ?: 0)) ||
                 (change.speedLevel != null && change.speedLevel > (job.speedLevel ?: 0)) ||
                 (change.reverse != null && change.reverse != job.reverse) ||
-                (change.durationS != null && change.durationS > job.durationS)
+                (change.durationS != null && change.durationS > leftS)
     }
 }

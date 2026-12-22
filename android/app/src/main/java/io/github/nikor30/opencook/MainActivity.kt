@@ -93,8 +93,9 @@ class MainActivity : ComponentActivity() {
             KeyEvent.KEYCODE_F5 -> 0
             else -> return super.dispatchKeyEvent(event)
         }
+        // A knob held down is one press, not many: repeated ones would walk on to Start and press it.
         // Act on the way down; a lone "up" (the WebView only ever saw those for F3) counts too.
-        val act = if (event.action == KeyEvent.ACTION_DOWN) pressed.add(event.keyCode) || event.repeatCount > 0 else !pressed.remove(event.keyCode)
+        val act = if (event.action == KeyEvent.ACTION_DOWN) pressed.add(event.keyCode) || event.repeatCount > 0 && turn != 0 else !pressed.remove(event.keyCode)
         if (act && !app.panel.stir()) app.panel.knob(turn) // the notch that wakes the screen does nothing else
         return true
     }

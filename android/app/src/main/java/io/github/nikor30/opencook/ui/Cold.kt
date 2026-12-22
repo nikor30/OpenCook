@@ -24,7 +24,6 @@ import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
-import androidx.compose.foundation.verticalScroll
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
@@ -116,7 +115,7 @@ fun ColumnScope.FridgeSheet(panel: Panel, grab: Modifier) {
         shown = Int.MAX_VALUE
     }
 
-    Column(Modifier.weight(1f).fillMaxWidth().verticalScroll(scroll), Arrangement.spacedBy(12.dp)) {
+    Scroll(Modifier.weight(1f).fillMaxWidth(), scroll, Arrangement.spacedBy(12.dp)) {
         Row(Modifier.fillMaxWidth().height(328.dp).glass(C.low, RoundedCornerShape(28.dp)).padding(16.dp), Arrangement.spacedBy(16.dp), Alignment.CenterVertically) {
             Compartment(panel, "freezer", "Gefrieren", fridge.freezer, fridge.freezerRange, fridge.freezerRange.first..-18, "freezer" in fridge.doors, true)
             own("fridge")?.let { Image(it, "Kühlschrank", Modifier.fillMaxHeight().width(154.dp), contentScale = ContentScale.Fit) }
@@ -253,7 +252,7 @@ private fun Thermometer(id: String, range: IntRange, set: Int, color: Color, mod
                 if (rest != set) onSet(rest)
                 at.animateTo(rest.toFloat(), springOf(0.8f, 0.35f), speed)
             },
-        ),
+        ).ringed(id, shape),
     ) {
         Canvas(Modifier.fillMaxSize()) {
             val step = size.height / steps

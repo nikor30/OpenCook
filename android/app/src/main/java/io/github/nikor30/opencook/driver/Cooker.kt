@@ -80,6 +80,7 @@ class Cooker(private val open: () -> Link, private val pollMs: Long = 200, priva
     private var fillG = 0 // food at the start of the heated run, 0 = not watched
     private var lowSince = 0L
     private var dryTold = false
+    private var mustStop = false // the watch wants the heat off and the cooker has not taken it yet
     val contentsG get() = emptyG?.let { plateG - it }
 
     // The scale log in RAM: once a second, the last SCALE_LOG_S. When the MCU restarts it zeroes its
@@ -153,7 +154,7 @@ class Cooker(private val open: () -> Link, private val pollMs: Long = 200, priva
             if (e !is SocketTimeoutException) drop()
             missed = true
             // One lost reply is not a lost cooker: keep the last reading for a moment.
-            if (before.reachable && enabled && now() - lastGood < OFFLINE_AFTER_MS) before else CookerState()
+            if (before.reachable && enabled && now() - lastGood < OFFLINE_AFTER_MS) before else CookerState(job = before.job.takeIf { enabled }) // the run goes on unseen: keep what it is
         }
         if (state != before) onChange()
         watch()
@@ -161,6 +162,7 @@ class Cooker(private val open: () -> Link, private val pollMs: Long = 200, priva
 
     private fun watch() {
         val job = state.job
+        if (mustStop) return if (job == null) mustStop = false else cutOff()
         val left = contentsG
         if (fillG <= 0 || job == null || runTemp == null || left == null || state.phase != Phase.RUNNING || left >= fillG * DRY_SHARE) {
             lowSince = 0
@@ -169,13 +171,21 @@ class Cooker(private val open: () -> Link, private val pollMs: Long = 200, priva
         if (lowSince == 0L) lowSince = now()
         if (now() - lowSince < dryHoldMs || dryTold) return // the motor shakes the scale: only a lasting drop counts
         dryTold = true
-        val stop = job.durationS > LONG_RUN_S
-        if (stop) {
-            runCatching { send("Stopp", Method.STOP) } // on the serial thread already: no call()
-            setJob(null)
-            quietUntil = 0
+        if (job.durationS > LONG_RUN_S) {
+            mustStop = true
+            cutOff()
+        } else {
+            onDry(false, left, fillG)
         }
-        onDry(stop, left, fillG)
+    }
+
+    /** Switches off, again with every poll until the cooker has taken it; only then it is said to be off. */
+    private fun cutOff() {
+        if (!state.reachable || runCatching { send("Stopp", Method.STOP) }.isFailure) return // on the serial thread already: no call()
+        mustStop = false
+        setJob(null)
+        quietUntil = 0
+        onDry(true, contentsG ?: 0, fillG)
     }
 
     /** Heat beyond LONG_RUN_S only with a calibrated scale and something in the pot to watch. */
@@ -347,10 +357,11 @@ class Cooker(private val open: () -> Link, private val pollMs: Long = 200, priva
             var job = state.job ?: throw ControlError("Es läuft kein von OpenCook gestarteter Lauf.")
             checkInsert(job.mode, change.speedLevel)
             val heatAfter = if (change.tempC != null) change.tempC > 0 else runTemp != null
-            if (change.durationS != null || change.tempC != null) watchFrom(change.durationS ?: job.durationS, heatAfter)
             if (job.mode != "manual" && job.mode !in INSERT_MAX_SPEED && (change.durationS == null || change.tempC != null || change.speedLevel != null || change.reverse != null)) {
                 throw ControlError("In diesem Programm lässt sich nur die Dauer ändern.")
             }
+            val watched = fillG
+            if (change.durationS != null || change.tempC != null) watchFrom(change.durationS ?: job.durationS, heatAfter)
             val speed = change.speedLevel ?: runSpeed
             val reverse = change.reverse ?: job.reverse
             val setSpeed = {
@@ -363,9 +374,11 @@ class Cooker(private val open: () -> Link, private val pollMs: Long = 200, priva
             }
             // Hotter and slower in one go: slow down first, or the limit refuses the heat.
             if (speed < runSpeed) setSpeed()
+            if (!heatAfter) fillG = watched // still hot until the cooker has taken it
             if (change.tempC != null && change.tempC != (runTemp ?: 0)) {
                 send("Temperatur", Method.RUN_TEMP, runTempPayload(change.tempC, runSpeed))
                 runTemp = change.tempC.takeIf { it > 0 }
+                if (runTemp == null) fillG = 0
                 job = job.copy(tempC = runTemp)
                 setJob(job)
             }

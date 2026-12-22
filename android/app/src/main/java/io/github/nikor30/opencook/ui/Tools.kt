@@ -1,5 +1,7 @@
 package io.github.nikor30.opencook.ui
 
+import androidx.compose.runtime.MutableState
+import androidx.compose.foundation.ScrollState
 import androidx.compose.foundation.layout.width
 import androidx.compose.ui.graphics.asImageBitmap
 import androidx.compose.ui.platform.LocalContext
@@ -27,7 +29,6 @@ import androidx.compose.foundation.layout.sizeIn
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
-import androidx.compose.foundation.verticalScroll
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.foundation.horizontalScroll
@@ -79,8 +80,8 @@ private fun ColumnScope.Timer(panel: Panel) {
     val running = left != null
     val set = panel.timerSet
     val at = TIMER_STEPS.indices.minBy { abs(TIMER_STEPS[it] - set) } / (TIMER_STEPS.size - 1f)
-    val lifted = panel.ring && panel.focus == "timer-dial"
-    Box(Modifier.weight(1f).fillMaxWidth().then(spot("timer-dial", !running)), Alignment.Center) {
+    val lifted = panel.adjusting
+    Box(Modifier.weight(1f).fillMaxWidth().then(spot("timer-dial", !running)).ringed("timer-dial", RoundedCornerShape(40.dp)), Alignment.Center) {
         Dial(
             Reading(
                 label = panel.timerName.ifEmpty { if (running) "Noch" else "Zeit" },
@@ -232,7 +233,7 @@ fun ColumnScope.MusicSheet(panel: Panel, grab: Modifier) {
     val on = panel.ring && panel.focus == "music-volume"
     Row(
         Modifier.padding(top = 20.dp).fillMaxWidth().height(88.dp).then(spot("music-volume", volume != null))
-            .glass(if (on) C.high else C.low, CircleShape).padding(horizontal = 12.dp),
+            .glass(if (on) C.high else C.low, CircleShape).ringed("music-volume", CircleShape).padding(horizontal = 12.dp),
         Arrangement.spacedBy(12.dp), Alignment.CenterVertically,
     ) {
         Target("music-quieter", { panel.volumeStep(-1) }, Modifier.size(64.dp), volume != null, shape = CircleShape) { Icon("minus") }
@@ -252,18 +253,20 @@ fun ColumnScope.MusicSheet(panel: Panel, grab: Modifier) {
 @Composable
 fun Volume(panel: Panel, sheet: String) {
     val radio = panel.radio
+    val sony = panel.sony.takeIf { sheet == "sony" } // its page shows and sets its own volume, wherever the radio plays
+    val step = { delta: Int -> if (sony != null) panel.sonyVolume(delta) else radio.volumeStep(delta) }
     val on = panel.ring && panel.focus == "$sheet-volume"
     Row(
         Modifier.padding(top = 20.dp).fillMaxWidth().height(88.dp).then(spot("$sheet-volume"))
-            .glass(if (on) C.high else C.low, CircleShape).padding(horizontal = 12.dp),
+            .glass(if (on) C.high else C.low, CircleShape).ringed("$sheet-volume", CircleShape).padding(horizontal = 12.dp),
         Arrangement.spacedBy(12.dp), Alignment.CenterVertically,
     ) {
-        Target("$sheet-quieter", { radio.volumeStep(-1) }, Modifier.size(64.dp), shape = CircleShape) { Icon("minus") }
+        Target("$sheet-quieter", { step(-1) }, Modifier.size(64.dp), shape = CircleShape) { Icon("minus") }
         Column(Modifier.weight(1f)) {
-            Label("Lautstärke  ${radio.levelText}", 16, color = C.dim)
-            Bar(radio.level, C.accent, Modifier.padding(top = 8.dp))
+            Label("Lautstärke  ${if (sony != null) sony.volume ?: "–" else radio.levelText}", 16, color = C.dim)
+            Bar(if (sony != null) (sony.volume ?: 0) / sony.volumeMax.toFloat() else radio.level, C.accent, Modifier.padding(top = 8.dp))
         }
-        Target("$sheet-louder", { radio.volumeStep(1) }, Modifier.size(64.dp), shape = CircleShape) { Icon("plus") }
+        Target("$sheet-louder", { step(1) }, Modifier.size(64.dp), shape = CircleShape) { Icon("plus") }
     }
 }
 
@@ -361,7 +364,7 @@ fun ColumnScope.DishSheet(panel: Panel, grab: Modifier) {
     }
     val stats = dish.stats
     var pack by remember { mutableStateOf<Int?>(null) } // a new box of tabs is being counted in: how many
-    Column(Modifier.weight(1f).fillMaxWidth().verticalScroll(rememberScrollState()), Arrangement.spacedBy(12.dp)) {
+    Scroll(Modifier.weight(1f).fillMaxWidth(), arrange = Arrangement.spacedBy(12.dp)) {
         Row(Modifier.fillMaxWidth().height(216.dp).glass(C.low, RoundedCornerShape(28.dp)).padding(16.dp), Arrangement.spacedBy(20.dp)) {
             own("photo")?.let { Image(it, null, Modifier.fillMaxHeight().width(176.dp), contentScale = ContentScale.Fit) }
             Column(Modifier.weight(1f).fillMaxHeight()) {
@@ -663,7 +666,7 @@ private fun ColumnScope.Tone(sony: Sony, panel: Panel) {
         val id = "sony-band:$band"
         val hz = Sony.BANDS.getOrNull(band)?.let { if (it >= 1000) "${it / 1000.0} kHz".replace(".0 ", " ").replace('.', ',') else "$it Hz" } ?: ""
         Row(
-            Modifier.fillMaxWidth().weight(1f).then(spot(id)).glass(if (panel.ring && panel.focus == id) C.high else C.low, CircleShape).padding(horizontal = 8.dp),
+            Modifier.fillMaxWidth().weight(1f).then(spot(id)).glass(if (panel.ring && panel.focus == id) C.high else C.low, CircleShape).ringed(id, CircleShape).padding(horizontal = 8.dp),
             Arrangement.spacedBy(12.dp), Alignment.CenterVertically,
         ) {
             Target("sony-band-down:$band", { sony.curve(band, level - 1) }, Modifier.size(52.dp), shape = CircleShape) { Icon("minus") }
@@ -721,14 +724,18 @@ fun about(card: RecipeCard) = listOfNotNull(
 fun ColumnScope.RecipesSheet(panel: Panel, grab: Modifier) {
     val open = panel.recipe
     Header(open?.card?.title ?: "Rezepte", "close-tool", grab) { panel.open(null) }
-    if (open != null) RecipePage(panel, open) else RecipeList(panel)
+    // Kept here, so that the way back from a recipe leads to the same list.
+    val query = remember { mutableStateOf("") }
+    val shelf = remember { mutableStateOf<String?>(null) }
+    val scroll = rememberScrollState()
+    if (open != null) RecipePage(panel, open) else RecipeList(panel, query, shelf, scroll)
 }
 
 @Composable
-private fun ColumnScope.RecipeList(panel: Panel) {
+private fun ColumnScope.RecipeList(panel: Panel, find: MutableState<String>, pick: MutableState<String?>, scroll: ScrollState) {
     val fav = panel.favorites.orEmpty()
-    var query by remember { mutableStateOf("") }
-    var shelf by remember { mutableStateOf<String?>(null) } // a category, "★" for favourites, null for all
+    var query by find
+    var shelf by pick // a category, "★" for favourites, null for all
     val all = panel.recipes
     val cards = all?.filter { c ->
         (shelf == null || (shelf == "★" && c.id in fav) || shelf in c.categories) &&
@@ -743,7 +750,7 @@ private fun ColumnScope.RecipeList(panel: Panel) {
             cursorBrush = SolidColor(C.accent),
             decorationBox = { inner -> Box { if (query.isEmpty()) Label("Suchen: Titel, Kategorie, Schlagwort", 20, color = C.faint); inner() } },
         )
-        val shelves = listOfNotNull(null, "★".takeIf { fav.isNotEmpty() }) + all.flatMap { it.categories }.distinct().sorted()
+        val shelves = listOf<String?>(null) + listOfNotNull("★".takeIf { fav.isNotEmpty() }) + all.flatMap { it.categories }.distinct().sorted()
         Row(Modifier.fillMaxWidth().padding(bottom = 12.dp).horizontalScroll(rememberScrollState()), Arrangement.spacedBy(12.dp)) {
             shelves.forEach { name ->
                 val on = shelf == name
@@ -787,12 +794,7 @@ private fun ColumnScope.RecipeList(panel: Panel) {
         cards.isEmpty() && !all.isNullOrEmpty() -> Note("Nichts gefunden.")
         cards.isEmpty() -> Note(problem ?: "Noch keine Rezepte. Neue Rezepte legst du im Browser am OpenCook-Server an.")
         else -> {
-            val scroll = rememberScrollState()
-            // The knob walks from card to card; the list follows it.
-            val at = cards.indices.firstOrNull { panel.ring && panel.focus == "recipe:$it" }
-            val rowPx = with(LocalDensity.current) { (CARD_HEIGHT + 12.dp).roundToPx() }
-            LaunchedEffect(at) { if (at != null) scroll.animateScrollTo(((at / 2 - 1) * rowPx).coerceAtLeast(0)) } // one row stays visible above
-            Column(Modifier.weight(1f).fillMaxWidth().verticalScroll(scroll), Arrangement.spacedBy(12.dp)) {
+            Scroll(Modifier.weight(1f).fillMaxWidth(), scroll, Arrangement.spacedBy(12.dp)) {
                 cards.chunked(2).forEachIndexed { row, pair ->
                     Row(Modifier.fillMaxWidth().height(CARD_HEIGHT), Arrangement.spacedBy(12.dp)) {
                         pair.forEachIndexed { i, card -> Card(panel, "recipe:${row * 2 + i}", card, Modifier.weight(1f).fillMaxHeight()) }
@@ -846,7 +848,7 @@ private fun ColumnScope.RecipePage(panel: Panel, recipe: RecipeDetail) {
         turned = panel.recipeTurn
         if (by != 0) scroll.animateScrollBy(by * KNOB_SCROLL_PX)
     }
-    Column(Modifier.weight(1f).fillMaxWidth().then(spot("recipe-text")).verticalScroll(scroll)) {
+    Scroll(Modifier.weight(1f).fillMaxWidth().then(spot("recipe-text")).ringed("recipe-text", RoundedCornerShape(28.dp)), scroll) {
         panel.pictures[recipe.card.id]?.let {
             Image(it, null, Modifier.fillMaxWidth().aspectRatio(16f / 9f).clip(RoundedCornerShape(28.dp)), contentScale = ContentScale.Crop)
         }

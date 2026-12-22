@@ -1,5 +1,12 @@
 package io.github.nikor30.opencook.ui
 
+import androidx.compose.foundation.relocation.bringIntoViewRequester
+import androidx.compose.foundation.relocation.BringIntoViewRequester
+import androidx.compose.foundation.layout.Arrangement
+import androidx.compose.foundation.verticalScroll
+import androidx.compose.foundation.rememberScrollState
+import androidx.compose.foundation.ScrollState
+import androidx.compose.foundation.ExperimentalFoundationApi
 import androidx.compose.animation.core.Animatable
 import androidx.compose.animation.core.animateFloatAsState
 import androidx.compose.animation.core.spring
@@ -245,6 +252,7 @@ val Figtree = FontFamily(
 
 val LocalPanel = staticCompositionLocalOf<Panel> { error("no panel") }
 val LocalLayer = staticCompositionLocalOf { "home" }
+val LocalPane = staticCompositionLocalOf<Pane?> { null }
 
 /** False while the home screen is fully covered by a sheet: nothing on it needs to move then. */
 val LocalLive = compositionLocalOf { true }
@@ -348,19 +356,42 @@ fun Bar(fraction: Float, color: Color, modifier: Modifier = Modifier) {
     }
 }
 
-/** Makes a place the knob can land on; a press of the knob there calls [onClick]. */
+/** A column that scrolls. The knob takes what is in it as one block, and it follows the knob. */
 @Composable
-fun spot(id: String, enabled: Boolean = true, host: String? = null, onClick: () -> Unit = {}): Modifier {
+fun Scroll(modifier: Modifier = Modifier, state: ScrollState = rememberScrollState(), arrange: Arrangement.Vertical = Arrangement.Top, content: @Composable ColumnScope.() -> Unit) {
+    val pane = remember { Pane() }
+    CompositionLocalProvider(LocalPane provides pane) {
+        Column(modifier.onGloballyPositioned { pane.y = it.positionInRoot().y }.verticalScroll(state), arrange, content = content)
+    }
+}
+
+/** The ring of the knob around [id] while it stands there; in the accent colour while it holds a value. */
+@Composable
+fun Modifier.ringed(id: String, shape: Shape, own: Theme? = null): Modifier {
     val panel = LocalPanel.current
-    val layer = LocalLayer.current
+    if (!panel.ring || panel.focus != id) return this
+    // A line of the opposite tone inside: it shows on any colour a button may have.
+    return border(4.dp, if (panel.adjusting) C.accent else own?.text ?: C.text, shape).border(6.dp, if (C.dark || own != null) Color.Black else Color.White, shape)
+}
+
+/** Makes a place the knob can land on; a press of the knob there calls [onClick]. Whatever it lands on scrolls into view. */
+@OptIn(ExperimentalFoundationApi::class)
+@Composable
+fun spot(id: String, enabled: Boolean = true, host: String? = null, on: String = LocalLayer.current, onClick: () -> Unit = {}): Modifier {
+    val panel = LocalPanel.current
+    val layer = on
     val click by rememberUpdatedState(onClick)
-    val spot = remember(id, layer) { Spot(layer) { click() } }
+    val pane = LocalPane.current
+    val spot = remember(id, layer) { Spot(layer, pane) { click() } }
+    val view = remember { BringIntoViewRequester() }
+    val here = panel.ring && panel.focus == id
+    LaunchedEffect(here) { if (here) view.bringIntoView() }
     spot.host = host
     DisposableEffect(spot, enabled) {
         if (enabled) panel.spots[id] = spot
         onDispose { panel.spots.remove(id, spot) }
     }
-    return Modifier.onGloballyPositioned {
+    return Modifier.bringIntoViewRequester(view).onGloballyPositioned {
         val at = it.positionInRoot()
         spot.x = at.x
         spot.y = at.y
@@ -386,7 +417,7 @@ fun Target(
     content: @Composable BoxScope.() -> Unit,
 ) {
     val panel = LocalPanel.current
-    val place = spot(id, enabled && knob, host, onClick)
+    val place = spot(id, enabled && knob, host, onClick = onClick)
     val source = remember { MutableInteractionSource() }
     val down by source.collectIsPressedAsState()
     val on = panel.ring && panel.focus == id
@@ -402,8 +433,7 @@ fun Target(
                 compositingStrategy = CompositingStrategy.ModulateAlpha // no off-screen picture for a faded button
             }
             .glass(color, shape, own)
-            // A ring with a line of the opposite tone inside: it shows on any colour a button may have.
-            .then(if (on) Modifier.border(4.dp, if (lifted) C.accent else own?.text ?: C.text, shape).border(6.dp, if (C.dark || own != null) Color.Black else Color.White, shape) else Modifier)
+            .ringed(id, shape, own)
             .clickable(source, indication = null, enabled = enabled, onClick = onClick),
         contentAlignment = align,
         content = content,

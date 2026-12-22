@@ -20,10 +20,8 @@ import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
-import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
-import androidx.compose.foundation.verticalScroll
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.CompositionLocalProvider
 import androidx.compose.runtime.remember
@@ -202,7 +200,7 @@ private fun hotHint(panel: Panel, stage: Stage?): String? {
 @Composable
 private fun ItemRow(panel: Panel, i: Int, item: Item, current: Boolean, inPot: Boolean) {
     Row(
-        Modifier.fillMaxWidth().then(spot("guide-item:$i") { panel.toggleItem(i) }).clickable(quietTouch, null) { panel.toggleItem(i) }.padding(vertical = 12.dp),
+        Modifier.fillMaxWidth().then(spot("guide-item:$i") { panel.toggleItem(i) }).ringed("guide-item:$i", RoundedCornerShape(20.dp)).clickable(quietTouch, null) { panel.toggleItem(i) }.padding(vertical = 12.dp),
         Arrangement.spacedBy(16.dp), Alignment.CenterVertically,
     ) {
         Box(
@@ -219,7 +217,7 @@ private fun ItemRow(panel: Panel, i: Int, item: Item, current: Boolean, inPot: B
 @Composable
 private fun Items(panel: Panel, stage: Stage, modifier: Modifier = Modifier) {
     if (stage.items.isEmpty()) return
-    Column(modifier.fillMaxWidth().glass(C.low, RoundedCornerShape(28.dp)).padding(horizontal = 22.dp, vertical = 4.dp).verticalScroll(rememberScrollState())) {
+    Scroll(modifier.fillMaxWidth().glass(C.low, RoundedCornerShape(28.dp)).padding(horizontal = 22.dp, vertical = 4.dp)) {
         stage.items.forEachIndexed { i, item -> ItemRow(panel, i, item, i == panel.weighing, i in panel.itemsIn) }
     }
 }
@@ -288,7 +286,7 @@ private fun TimerChip(panel: Panel, text: String) {
     val n = m.groupValues[1].toInt()
     val seconds = if (m.groupValues[2] == "Std") n * 3600 else n * 60
     val busy = panel.timerEnd != null
-    Target("guide-timer", { panel.timerPick(text.take(40), seconds); panel.timerStart() }, Modifier.height(60.dp), !busy, shape = CircleShape) {
+    Target("guide-timer:$text", { panel.timerPick(text.take(40), seconds); panel.timerStart() }, Modifier.height(60.dp), !busy, shape = CircleShape) {
         Label(if (busy) "Timer läuft" else "Timer ${m.value.trimEnd('.')}. starten", 20, Modifier.padding(horizontal = 22.dp))
     }
 }
@@ -308,7 +306,7 @@ private fun Fill(panel: Panel, tare: Boolean = true) {
         }
         val parts = listOfNotNull(
             panel.startedG?.let { "Start ${number(it)} g" },
-            "zugegeben ${number(panel.addedG)} g".takeIf { panel.startedG != null },
+            panel.startedG?.let { panel.addedG - it }?.takeIf { it > 0 }?.let { "zugegeben ${number(it)} g" },
             "verdampft ${number(panel.lostG)} g".takeIf { panel.lostG > 0 },
         )
         if (parts.isNotEmpty()) Label(parts.joinToString("  ·  "), 18, color = C.dim)
@@ -328,8 +326,8 @@ private fun Fill(panel: Panel, tare: Boolean = true) {
 @Composable
 private fun ColumnScope.Overview(panel: Panel, g: Guide, picture: ImageBitmap?) {
     Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) {
-        Target("guide-recipes", { panel.closeGuide(); panel.open("recipes") }, Modifier.height(64.dp), shape = CircleShape) {
-            Label("‹ Rezepte", 22, Modifier.padding(horizontal = 26.dp))
+        Target("guide-recipes", panel::leaveGuide, Modifier.height(64.dp), shape = CircleShape) {
+            Label(if (g.id.startsWith("ai-")) "‹ AI-Cooking" else "‹ Rezepte", 22, Modifier.padding(horizontal = 26.dp))
         }
         Spacer(Modifier.weight(1f))
         Label("Geführtes Kochen", 20, color = C.dim)
@@ -352,10 +350,11 @@ private fun ColumnScope.Overview(panel: Panel, g: Guide, picture: ImageBitmap?) 
     if (g.extras.isNotEmpty()) Note("pan", "Außerdem: " + g.extras.joinToString(", "), C.dim)
     Label("Bereitstellen", 26, weight = FontWeight.SemiBold)
     val ready = remember(g.id) { androidx.compose.runtime.mutableStateListOf<Int>() }
-    Column(Modifier.weight(1f).fillMaxWidth().glass(C.low, RoundedCornerShape(28.dp)).padding(horizontal = 22.dp, vertical = 4.dp).verticalScroll(rememberScrollState())) {
+    Scroll(Modifier.weight(1f).fillMaxWidth().glass(C.low, RoundedCornerShape(28.dp)).padding(horizontal = 22.dp, vertical = 4.dp)) {
         g.ingredients.forEachIndexed { i, item ->
+            val tick = { if (i in ready) ready.remove(i) else ready.add(i); Unit }
             Row(
-                Modifier.fillMaxWidth().clickable(quietTouch, null) { if (i in ready) ready.remove(i) else ready.add(i) }.padding(vertical = 10.dp),
+                Modifier.fillMaxWidth().then(spot("guide-ready:$i", onClick = tick)).ringed("guide-ready:$i", RoundedCornerShape(20.dp)).clickable(quietTouch, null, onClick = tick).padding(vertical = 10.dp),
                 Arrangement.spacedBy(16.dp), Alignment.CenterVertically,
             ) {
                 Box(Modifier.size(32.dp).clip(CircleShape).background(if (i in ready) C.ok else C.raised), Alignment.Center) { if (i in ready) Icon("check", color = C.ink, size = 20.dp) }
@@ -373,7 +372,7 @@ private fun ColumnScope.Overview(panel: Panel, g: Guide, picture: ImageBitmap?) 
         }
     }
     Row(Modifier.fillMaxWidth().height(96.dp), Arrangement.spacedBy(12.dp)) {
-        Action("guide-back", "Zurück", C.raised, C.text, Modifier.weight(1f).fillMaxSize()) { panel.closeGuide(); panel.open("recipes") }
+        Action("guide-back", "Zurück", C.raised, C.text, Modifier.weight(1f).fillMaxSize()) { panel.leaveGuide() }
         Action("guide-go", "Los geht's – Schritt 1", C.ok, C.ink, Modifier.weight(1.8f).fillMaxSize(), onClick = panel::guideBegin)
     }
 }
@@ -416,9 +415,9 @@ private fun ColumnScope.Prepare(panel: Panel, g: Guide, stage: Stage) {
     val line = if (stage.job != null) "Schritt $number von ${runs(g)}  ·  ${stage.title}" else if (number == 0) "Vorab  ·  Handgriff" else "Nach Schritt $number  ·  Handgriff"
     Head(panel, g, line)
     Rail(g, panel.at)
-    if (panel.state.fault == 1) Warn("Deckel nicht richtig zu", "Deckel schließen, dann nochmal starten.")
+    if (panel.state.fault != 0) Warn(faultText(panel.state.fault), "Beheben, dann nochmal starten.")
     hotHint(panel, stage)?.let { Warn("Topf ist ${panel.state.tempC} °C heiß", it) }
-    if (panel.stagePhase == "stopped") Note("alert", "Am Gerät gestoppt. Nochmal starten oder überspringen.")
+    if (panel.stagePhase == "stopped" && panel.state.fault == 0) Note("alert", "Am Gerät gestoppt. Nochmal starten oder überspringen.")
     stage.puts.forEach { Note(TOOL_ICONS[it] ?: "dot", "Zubehör nötig: $it", C.accent) }
     stage.takes.forEach { Note(TOOL_ICONS[it] ?: "dot", "Zubehör abnehmen: $it", C.hot) }
     val big = stage.job == null && stage.items.isEmpty() && panel.stagePhase != "auto" && panel.stagePhase != "waiting"
@@ -456,8 +455,10 @@ private fun ColumnScope.Prepare(panel: Panel, g: Guide, stage: Stage) {
     Row(Modifier.fillMaxWidth().height(96.dp), Arrangement.spacedBy(12.dp)) {
         when {
             panel.stagePhase == "auto" -> Action("guide-go", "Anhalten", C.raised, C.text, Modifier.weight(1f).fillMaxSize(), onClick = panel::holdAuto)
-            stage.optional || stage.skippable -> Action("guide-skip", "Überspringen", C.raised, C.text, Modifier.weight(1f).fillMaxSize(), onClick = panel::guideSkip)
-            else -> Action("guide-back", "Zurück", C.raised, C.text, Modifier.weight(1f).fillMaxSize(), onClick = panel::guideBack)
+            else -> {
+                Action("guide-back", "Zurück", C.raised, C.text, Modifier.weight(1f).fillMaxSize(), onClick = panel::guideBack)
+                if (stage.optional || stage.skippable) Action("guide-skip", "Überspringen", C.raised, C.text, Modifier.weight(1.3f).fillMaxSize(), onClick = panel::guideSkip)
+            }
         }
         if (go != null) {
             val fit = if (panel.weighing >= 0) fits(panel.weight, stage.items[panel.weighing].grams ?: 0) else 0
@@ -505,7 +506,8 @@ private fun ColumnScope.Running(panel: Panel, g: Guide, stage: Stage) {
     Head(panel, g, "Schritt ${runsBefore(g, panel.at) + 1} von ${runs(g)}  ·  ${stage.title}")
     Rail(g, panel.at, 1f - left / maxOf(1f, job.durationS.toFloat()))
     Note(TOOL_ICONS[stage.inUse.firstOrNull()] ?: "blade", "Im Einsatz: " + (stage.inUse + "Messer").joinToString(" + "), C.accent)
-    if (s.fault == 1) Warn("Deckel nicht richtig zu", "Deckel schließen.")
+    if (s.phase == Phase.OFFLINE) Warn("Keine Verbindung zum Gerät", "Der Lauf kann weitergehen. Bei Zweifel am Gerät ausschalten.")
+    if (s.fault != 0) Warn(faultText(s.fault), null)
     if (panel.lidOpen) Warn("Deckel offen? Topf ${s.tempC} °C", "Vorsicht, heißer Dampf und Spritzer.")
     val knead = job.mode == "knead"
     val heat = job.tempC
@@ -589,7 +591,7 @@ private fun ColumnScope.Finish(panel: Panel, g: Guide, picture: ImageBitmap?) {
     panel.sentCooked?.let { Note("check", it, C.dim) }
     Spacer(Modifier.weight(1f))
     Action("guide-warm", "Warmhalten bei 70 °C", C.raised, C.text, Modifier.fillMaxWidth().height(96.dp), onClick = panel::keepWarm)
-    Action("guide-go", "Fertig", C.ok, C.ink, Modifier.fillMaxWidth().height(96.dp), onClick = panel::closeGuide)
+    Action("guide-go", "Fertig", C.ok, C.ink, Modifier.fillMaxWidth().height(96.dp), onClick = panel::endGuide)
 }
 
 @Composable

@@ -93,6 +93,8 @@ fun Dial(reading: Reading, modifier: Modifier = Modifier, onTurn: (Float) -> Uni
                     val down = awaitFirstDown()
                     if (!current.turnable) return@awaitEachGesture
                     val centre = Offset(this.size.width / 2f, this.size.height / 2f)
+                    // On the figures in the middle a finger wipes, it does not turn: near the centre a hair's breadth is half a turn.
+                    if ((down.position - centre).getDistance() < this.size.width * 0.2f) return@awaitEachGesture
                     fun angle(at: Offset) = Math.toDegrees(atan2((at.y - centre.y).toDouble(), (at.x - centre.x).toDouble())).toFloat()
                     var last = angle(down.position)
                     var f = current.at

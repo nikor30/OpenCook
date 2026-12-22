@@ -158,4 +158,19 @@ class GuideTest {
         assertNull(Guide.toGrams("Petersilie", 2.0, "EL")) // unknown: stays a spoon
         assertNull(Guide.toGrams("Pfeffer", 1.0, "Prise"))
     }
+
+    @Test
+    fun anInsertStaysOnTheBladesUntilItComesOff() {
+        val g = recipe(
+            listOf(ingredient("Sahne", 400.0, "g")),
+            listOf(
+                machine("Schneebesen einsetzen, Sahne zugeben, 2 Min./Stufe 3 schlagen.", 120, 6),
+                machine("1 Min./Stufe 4 weiterschlagen.", 60, 8),
+                machine("10 Sek./Stufe 8 mixen.", 10, 16),
+            ),
+        )
+        assertEquals(listOf("whisk", "whisk", "manual"), g.stages.map { it.job!!.mode })
+        assertEquals(listOf("Schneebesen"), g.stages[2].takes) // too fast for it: the screen asks to take it off …
+        assertFalse(g.stages[2].auto) // … and waits for a hand
+    }
 }

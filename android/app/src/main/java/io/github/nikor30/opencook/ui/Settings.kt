@@ -14,12 +14,10 @@ import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
-import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.text.BasicTextField
 import androidx.compose.foundation.text.KeyboardOptions
-import androidx.compose.foundation.verticalScroll
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
@@ -69,10 +67,10 @@ fun ColumnScope.SettingsSheet(panel: Panel, grab: Modifier) {
 
 @Composable
 private fun ColumnScope.Page(content: @Composable () -> Unit) {
-    Column(
-        Modifier.weight(1f).fillMaxWidth().padding(top = 8.dp).verticalScroll(rememberScrollState()).padding(bottom = 28.dp),
-        Arrangement.spacedBy(8.dp),
-    ) { content() }
+    Scroll(Modifier.weight(1f).fillMaxWidth().padding(top = 8.dp), arrange = Arrangement.spacedBy(8.dp)) {
+        content()
+        Spacer(Modifier.height(20.dp))
+    }
 }
 
 @Composable
@@ -185,7 +183,7 @@ private fun ColumnScope.WakePage(panel: Panel) {
     Page {
         Toggle("wake-on", "Radiowecker", if (on) "$time  ·  $days" else "aus", on) { panel.setWake(on = !on) }
         Group("Uhrzeit")
-        Row(Modifier.fillMaxWidth().height(112.dp).then(spot("wake-time")).glass(C.low, RoundedCornerShape(32.dp)).padding(horizontal = 12.dp), Arrangement.spacedBy(8.dp), Alignment.CenterVertically) {
+        Row(Modifier.fillMaxWidth().height(112.dp).then(spot("wake-time")).glass(C.low, RoundedCornerShape(32.dp)).ringed("wake-time", RoundedCornerShape(32.dp)).padding(horizontal = 12.dp), Arrangement.spacedBy(8.dp), Alignment.CenterVertically) {
             Target("wake-hour-", { panel.setWake(at = panel.wakeAt - 60) }, Modifier.size(72.dp), shape = CircleShape) { Icon("minus") }
             Target("wake-hour+", { panel.setWake(at = panel.wakeAt + 60) }, Modifier.size(72.dp), shape = CircleShape) { Icon("plus") }
             Label(time, 56, Modifier.weight(1f), weight = FontWeight.Medium, align = TextAlign.Center)
@@ -272,6 +270,7 @@ private fun ColumnScope.ShowPage(panel: Panel) = Page {
 /** When dinner is, the phone, the child lock and what someone cannot eat. */
 @Composable
 private fun ColumnScope.FamilyPage(panel: Panel) = Page {
+    LaunchedEffect(Unit) { if (panel.serverSet) panel.loadProfiles() }
     var dinner by remember { mutableStateOf(panel.dinner) }
     Field("Abendessen um", dinner, "18:30", "Die Kachel „Heute“ sagt, wann du anfangen musst", KeyboardType.Text) {
         dinner = it

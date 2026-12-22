@@ -177,6 +177,65 @@ class CookerTest {
         assertEquals(listOf(Triple(true, 300, 1000)), dried.toList())
     }
 
+    private fun freeze(ms: Long, meanwhile: () -> Unit = {}) {
+        val pid = Process::class.java.getMethod("pid").invoke(simulator).toString() // not in the Android API this compiles against
+        fun signal(name: String) = ProcessBuilder("kill", "-$name", pid).start().waitFor()
+        signal("STOP")
+        Thread.sleep(ms)
+        meanwhile()
+        signal("CONT")
+    }
+
+    @Test fun aLostConnectionDoesNotForgetTheRun() {
+        cooker.start(Job(durationS = 600, speedLevel = 2, name = "Suppe"))
+        await("running") { cooker.state.phase == Phase.RUNNING }
+        cooker.adjust(Change(durationS = 600)) // past the lid lock: from here silence counts
+        Thread.sleep(16_000) // its grace
+        freeze(5_000) {
+            assertEquals(Phase.OFFLINE, cooker.state.phase)
+            assertEquals("Suppe", cooker.state.job?.name)
+        }
+        await("back", seconds = 8) { cooker.state.phase == Phase.RUNNING }
+        assertNotNull(cooker.state.remainingS)
+        cooker.stop()
+    }
+
+    @Test fun theWatchStopsAsSoonAsTheCookerListensAgain() {
+        cooker.tare(empty = true)
+        cooker.emptyG = 0
+        weigh(1000)
+        val dried = Collections.synchronizedList(mutableListOf<Boolean>())
+        cooker.onDry = { stop, _, _ -> dried += stop }
+        cooker.start(Job(durationS = 5 * 3600, tempC = 90, speedLevel = 2))
+        await("running") { cooker.state.phase == Phase.RUNNING }
+        weigh(300)
+        freeze(2_500)
+        await("stopped", seconds = 12) { sent("82").isNotEmpty() && cooker.job == null }
+        assertEquals(listOf(true), dried.toList())
+    }
+
+    @Test fun aRefusedChangeLeavesTheWatchOn() {
+        cooker.tare(empty = true)
+        cooker.emptyG = 0
+        weigh(1000)
+        cooker.start(Job(mode = "keep_warm", durationS = 5 * 3600, tempC = 70))
+        await("running") { cooker.state.phase == Phase.RUNNING }
+        assertThrows(ControlError::class.java) { cooker.adjust(Change(tempC = 0)) }
+        weigh(300)
+        await("stopped by the watch") { cooker.job == null && sent("82").isNotEmpty() }
+    }
+
+    @Test fun startingTheTimeAnewFromElsewhereWaits() {
+        cooker.start(Job(durationS = 300, speedLevel = 2))
+        await("counting") { (cooker.state.remainingS ?: 300) < 299 }
+        assertTrue(control.requestAdjust(Change(durationS = 300), "Home Assistant")) // longer than what is left
+        val shown = control.pending
+        control.requestAdjust(Change(speedLevel = 6), "Home Assistant")
+        assertThrows(ControlError::class.java) { control.confirm(shown) } // another request took its place
+        assertEquals(2, cooker.job!!.speedLevel)
+        cooker.stop()
+    }
+
     @Test fun shortHeatIsOnlyReported() {
         cooker.tare(empty = true)
         cooker.emptyG = 0
