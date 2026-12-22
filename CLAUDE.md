@@ -171,7 +171,7 @@ PYTHONPATH=core python tools/android_vectors.py   # Testvektoren für den Kotlin
   Gerätestart nicht verändert. Core liest von der App, wenn `serial` = `http://<gerät>:8080` (`drivers/app.py`).
   Stand: Abläufe am Gerät nur gegen den Simulator gelaufen; am echten MCU liest die App den Status (Standby, Waage),
   Start/Stopp/Tara über die App: seit 2026-12-15 abends vom Nutzer am echten Gerät bedient (siehe unten). Drehknopf im Koch-Sheet = Einstellrad: Drehen ändert
-  Zeit/Temperatur/Stufe sofort, Drücken geht zum nächsten Wert, dann zu Start. Fallstrick: `adb exec-out screencap`
+  Zeit/Temperatur/Stufe sofort, Drücken geht zum nächsten Wert, dann zu Start (seit 2026-12-22 über `ui/Knob.kt`, siehe unten). Fallstrick: `adb exec-out screencap`
   bremst den `adb reverse`-Tunnel zum Simulator → einzelne Status-Timeouts; der Treiber hält den letzten Stand 3 s.
 - 2026-12-15: `SerialCooker.adjust` stellt erst langsamer, dann heißer (sonst lehnt der Clamp „heißer + langsamer“ ab).
 - 2026-12-15: App-Design „Glas“: API 29 kann keinen Hintergrund weichzeichnen (kein RenderEffect) → Glas = heller
@@ -539,3 +539,31 @@ PYTHONPATH=core python tools/android_vectors.py   # Testvektoren für den Kotlin
   HCI-Mitschnitt ohne Einstellung: `dumpsys bluetooth_manager` enthält BTSNOOP (zlib, nur Kopfdaten, letzte Minuten).
   Alle oben als „NICHT committet“ genannten App-, Core- und HA-Änderungen sind seit heute auf `feat/c3os-serial-driver` committet, aber
   nicht gepusht: GitHub main, CT 121 (kopierte Dateien) und die HA-Installation sind unverändert.
+- 2026-12-20 16:40: **Feste und Jahreszeiten auf dem Startbildschirm** (`ui/Season.kt`, Test `SeasonTest`). `occasion(Tag)` → `Look` (drei Lichtfarben
+  über `Theme.lit`, das Herd-Licht bleibt; vier Bilder neben der Uhr; was fällt) + Gruß am Festtag selbst. Advent = „Weihnachtsbäckerei“ (1. Advent
+  bis 23.12., „Schönen n. Advent“, Nikolaus), Weihnachten 24.12.–6.1., Silvester/Neujahr, Fasching (Weiberfastnacht bis Faschingsdienstag), Ostern
+  (Palmsonntag bis Ostermontag, Karfreitag bleibt still), Pfingsten und St. Martin nur als Gruß, Halloween 24.–31.10., sonst die Jahreszeit
+  (meteorologisch). Wetter aus der HA-Wetterkachel: Schnee und Regen fallen wie draußen (`falling()`), sonst Laub (Herbst), Blüten (Frühling),
+  Konfetti (Fasching, Silvester). `Sky` malt hinter dem Glas mit 15 Bildern/s, nur solange der Startbildschirm zu sehen ist. Bilder am Ende von
+  `PICTURES`; entworfen in Python und per Playwright angesehen, dann als Kotlin-Zeilen erzeugt. Abschalten: Einstellungen → Anzeige →
+  „Feste und Jahreszeiten“ (Prefs `seasons`). Ansehen: `am start … --es day 2026-10-31 --ef hour 20 --es weather snow` (`""` = wieder heute).
+  Am Gerät alle zehn Looks gesehen; mit laufendem Radio kostet der Fall nichts messbar extra (das Radio malt ohnehin 15 Bilder/s), ohne Radio
+  NICHT gemessen. Rezepte werden NICHT nach Anlass sortiert. Fallstrick: die AI-Cooking-Kachel blätterte durch alle `PICTURES` → jetzt nur
+  die Bilder der `PROGRAMS`. Installiert, NICHT committet.
+- 2026-12-20 16:50: **Lebkuchen-Thema im Advent ausgebaut** (Nutzerwunsch): `Look.wall` gibt dem Raum eine eigene Wand statt der der Stunde
+  (dunkel Lebkuchenbraun, hell Honigkeks; `Theme.lit` blendet nach der Helligkeit der Stunde), `Look.icing` → `Icing()` malt eine
+  Zuckerguss-Girlande mit Perlen um den Bildschirm (einmal gemalt, vier schmale Streifen). Neben der Uhr Lebkuchenmann, Herz, Haus, Zimtstern;
+  bei trockenem Wetter fallen Plätzchen (`COOKIES`), an Werktagen heißt der Gruß „In der Weihnachtsbäckerei“. Am Gerät gesehen bei Tag,
+  Morgen, Abend und Nacht. Installiert, NICHT committet.
+- 2026-12-22: **Bedienung durchgeprüft (mit Zweitmeinung von Codex, 28 Funde).** Ursache von „Zeit/Temperatur/Stufe lassen sich nicht
+  wechseln“: Antippen setzte nur die Auswahl, nicht den Knopf, und der Weg Zeit → Temperatur → Stufe → Start hatte kein Zurück. Jetzt
+  `ui/Knob.kt` (rein, `KnobTest`): ein *gehaltener* Wert (Sheet geöffnet, angetippt oder gedrückt) ändert sich beim Drehen sofort, Drücken
+  geht weiter; von einem Knopf aus wandert der Ring auch über die Werte zurück, erst Drücken hält einen davon. Dazu: Fokus scrollt ins Bild
+  (`Scroll`, `spot`), langes Drücken wiederholt nicht. Treiber: der Wasserwächter wiederholt seinen Stopp, bis das Gerät ihn annimmt;
+  eine abgelehnte Änderung schaltet ihn nicht mehr ab; der Job übersteht eine Funkstille. `Control.confirm` gilt nur für die gezeigte
+  Anfrage; Kindersicherung auch bei Fortsetzen, Kneten und Bestätigen. Geführtes Kochen: Topfinhalt zählte im Lauf die Zutaten doppelt
+  (`counted`), Einsatz bleibt über Schritte gemerkt. Im Emulator gegen den Simulator geprüft (Release-APK), auf Bimbi installiert und nur
+  angesehen: Bedienung am echten Topf NICHT belegt. Offen: Zutat „Öl“ im Schritttext findet „Olivenöl“ nicht (wird nicht gewogen);
+  Textfelder gehen nur per Berührung. Rückfall-APK: `research/private/apk-backup/`.
+  Emulator: Release-Build und Emulator nacheinander, zusammen reicht der Speicher von claudehome nicht. Alle früheren „NICHT committet“
+  sind damit erledigt.
