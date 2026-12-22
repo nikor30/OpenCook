@@ -173,9 +173,9 @@ val PROGRAMS = listOf(
             listOf(run("Wasser und Salz zugeben, 12 Min./100°C/Linkslauf/Stufe 2 köcheln.", 720, 100, 2, true), hand("Nach Belieben Butter und Parmesan unterrühren.")),
         )
     },
-    dough("Weizenbrot", "locker, mit Quellzeit", "bread", Dough.WHEAT, 0.68, 0.02, 0.015, rest = 20, bake = "Formen, 45 Min. abgedeckt gehen lassen, dann bei 240 °C mit Dampf backen, nach 10 Min. auf 210 °C (500 g Mehl: etwa 45 Min.)."),
-    dough("Dinkelbrot", "kurz und sanft geknetet", "bread", Dough.SPELT, 0.62, 0.02, 0.015, flour = "Dinkelmehl", rest = 20, bake = "Formen, 40 Min. abgedeckt gehen lassen, dann bei 230 °C mit Dampf backen, nach 10 Min. auf 200 °C (500 g Mehl: etwa 40 Min.)."),
-    dough("Roggenmischbrot", "nur gemischt, mit Sauerteig", "bread", Dough.RYE, 0.72, 0.02, 0.015, flour = "Mehl (60 % Roggen, 40 % Weizen)", sour = 0.04, bake = "Der Teig bleibt klebrig: mit nassen Händen in eine Form geben, 50 Min. gehen lassen, bei 240 °C backen, nach 10 Min. auf 200 °C (500 g Mehl: etwa 50 Min.)."),
+    dough("Weizenbrot", "locker, mit Quellzeit", "bread", Dough.WHEAT, 0.68, 0.02, 0.015, rest = 20, bake = "Zum Laib rollen, 45 Min. abgedeckt gehen lassen, dann im Backofen bei 240 °C mit Dampf backen, nach 10 Min. auf 210 °C (500 g Mehl: etwa 45 Min.)."),
+    dough("Dinkelbrot", "kurz und sanft geknetet", "bread", Dough.SPELT, 0.62, 0.02, 0.015, flour = "Dinkelmehl", rest = 20, bake = "Zum Laib rollen, 40 Min. abgedeckt gehen lassen, dann im Backofen bei 230 °C mit Dampf backen, nach 10 Min. auf 200 °C (500 g Mehl: etwa 40 Min.)."),
+    dough("Roggenmischbrot", "nur gemischt, mit Sauerteig", "bread", Dough.RYE, 0.72, 0.02, 0.015, flour = "Mehl (60 % Roggen, 40 % Weizen)", sour = 0.04, bake = "Der Teig bleibt klebrig: mit nassen Händen in eine Form geben, 50 Min. gehen lassen, im Backofen bei 240 °C backen, nach 10 Min. auf 200 °C (500 g Mehl: etwa 50 Min.)."),
     dough("Pizzateig", "fest, langsamer geknetet", "pizza", Dough.FIRM, 0.62, 0.025, 0.01, 0.02),
     dough("Brötchenteig", "fest, langsamer geknetet", "rolls", Dough.FIRM, 0.58, 0.02, 0.03, 0.03),
     Program("Teig gehen lassen", "45 Min. bei 35 °C", "rise") { _ ->
