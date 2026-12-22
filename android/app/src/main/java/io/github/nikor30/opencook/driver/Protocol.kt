@@ -43,11 +43,28 @@ private const val PHASES = 15
 private const val PHASE_BASE = 28
 private const val PHASE_STRIDE = 12
 
-// The stock app's kneading programme: raw speed 45, 3 s on in every 6 s (verified live).
-const val KNEAD_LEVEL = 9
-private const val KNEAD_TYPE = 5
-private const val KNEAD_CYCLE = 6
-private const val KNEAD_RATIO = 3
+private const val PULSE_CYCLE_S = 6
+private const val CLEAN_TYPE = 3 // the stock cleaning programmes: pulses that change direction
+private const val CLEAN_ON_S = 4
+
+/**
+ * Kneading: pulses in reverse, so the blunt side of the blades pushes the dough instead of cutting it
+ * (the stock programme, speed type 5, runs mostly forward). [onS]: seconds the motor turns in every 6.
+ * [seconds]: how long it usually takes. [heat]: K per minute the motor turns, [endC]: what the dough
+ * should have afterwards; both only set the water temperature. shortcut: heat is an estimate until it
+ * is measured in the pot.
+ */
+enum class Dough(val label: String, val level: Int, val onS: Int, val seconds: Int, val heat: Double, val endC: Int) {
+    WHEAT("Weizen", 9, 3, 180, 3.0, 25),
+    FIRM("Fester Teig", 8, 3, 240, 2.5, 24), // pizza, rolls: more torque, so slower
+    RICH("Butterteig", 9, 4, 240, 3.0, 25), // fat holds the gluten back
+    SPELT("Dinkel", 8, 2, 180, 2.0, 24), // weak gluten, quickly overworked
+    RYE("Roggen", 6, 3, 180, 1.0, 28), // builds no gluten: only mixed
+    ;
+
+    /** Seconds the motor really turns in a run of [durationS]. */
+    fun net(durationS: Int) = durationS * onS / PULSE_CYCLE_S
+}
 
 // Factory default profile (format data): 28 header bytes, 15 phases × 12, CRC16.
 private const val DEFAULT_PROFILE =
@@ -140,12 +157,13 @@ fun parseStatus(d: ByteArray): Status {
 
 /** One run, in OpenCook units: seconds, °C, speed level 0–20. Same fields as the core's `Job`. */
 data class Job(
-    val mode: String = "manual", // manual | keep_warm | knead | whisk | gentle (manual with an insert on the blades)
+    val mode: String = "manual", // manual | keep_warm | knead | clean | whisk | gentle (manual with an insert on the blades)
     val durationS: Int,
     val tempC: Int? = null,
     val speedLevel: Int? = null,
     val reverse: Boolean = false,
     val name: String? = null,
+    val dough: Dough = Dough.WHEAT, // knead only
 )
 
 /** Changes to the running job; null stays as it is. */
@@ -206,6 +224,8 @@ private fun speedBytes(speedLevel: Int, reverse: Boolean): ByteArray {
     return byteArrayOf((if (raw == 0) 0 else if (reverse) 2 else 1).toByte(), raw.toByte())
 }
 
+private fun cleanBytes(speedLevel: Int) = byteArrayOf(CLEAN_TYPE.toByte(), (speedLevel * RAW_SPEED_PER_LEVEL).toByte())
+
 private fun profile(
     durationS: Int,
     tempC: Int,
@@ -260,13 +280,13 @@ fun buildProfile(job: Job): ByteArray {
             }
             profile(job.durationS, temp, speedBytes(0, false), keepWarm = true)
         }
-        "knead" -> profile(
-            job.durationS,
-            0,
-            byteArrayOf(KNEAD_TYPE.toByte(), (KNEAD_LEVEL * RAW_SPEED_PER_LEVEL).toByte()),
-            KNEAD_CYCLE,
-            KNEAD_RATIO,
-        )
+        "knead" -> profile(job.durationS, 0, speedBytes(job.dough.level, true), PULSE_CYCLE_S, job.dough.onS)
+        "clean" -> {
+            val temp = job.tempC?.takeIf { it > 0 }
+            val speed = job.speedLevel?.takeIf { it > 0 } ?: throw ControlError("Reinigen braucht eine Stufe.")
+            checkClamps(temp, speed)
+            profile(job.durationS, temp ?: 0, cleanBytes(speed), PULSE_CYCLE_S, CLEAN_ON_S)
+        }
         else -> throw ControlError("Unbekannter Modus.")
     }
 }
@@ -286,7 +306,7 @@ fun runSpeedPayload(speedLevel: Int, reverse: Boolean, tempC: Int?): ByteArray {
 fun runDurationPayload(seconds: Int) = duration(seconds)
 
 /** PROCEED after a pause: [duration b0, b1, °C, speed type, raw]. */
-fun proceedPayload(durationS: Int, tempC: Int?, speedLevel: Int?, reverse: Boolean): ByteArray {
+fun proceedPayload(durationS: Int, tempC: Int?, speedLevel: Int?, reverse: Boolean, clean: Boolean = false): ByteArray {
     checkClamps(tempC?.takeIf { it != 0 }, speedLevel)
-    return duration(durationS) + byteArrayOf((tempC ?: 0).toByte()) + speedBytes(speedLevel ?: 0, reverse)
+    return duration(durationS) + byteArrayOf((tempC ?: 0).toByte()) + if (clean) cleanBytes(speedLevel ?: 0) else speedBytes(speedLevel ?: 0, reverse)
 }

@@ -622,7 +622,7 @@ private fun StepCard(panel: Panel, step: RecipeStep) {
 private fun shown(panel: Panel, p: Param): String = when (p) {
     Param.TIME -> clock(if (panel.countsDown) panel.state.remainingS ?: 0 else panel.value(p))
     Param.TEMP -> if (panel.runMode == "knead") "aus" else degrees(panel.value(p))
-    Param.SPEED -> if (panel.runMode == "knead") "Kneten" else level(panel.value(p))
+    Param.SPEED -> panel.dough?.label ?: level(panel.value(p))
 }
 
 private fun tint(panel: Panel, p: Param) = when (p) {
@@ -635,7 +635,7 @@ private fun reading(panel: Panel, sel: Param): Reading {
     val s = panel.state
     val job = panel.job
     val counting = sel == Param.TIME && panel.countsDown
-    var label = sel.label
+    var label = panel.label(sel)
     var big = shown(panel, sel)
     var color = tint(panel, sel)
     var fraction = panel.fraction(sel)
@@ -650,6 +650,7 @@ private fun reading(panel: Panel, sel: Param): Reading {
         ).joinToString("  ·  ")
         sel == Param.TEMP && job != null -> "im Topf ${s.tempC} °C"
         sel == Param.SPEED && job != null -> "${number(s.motorRpm)} U/min"
+        sel == Param.SPEED && panel.dough != null -> "Linkslauf stoßweise  ·  Stufe ${level(panel.dough!!.level)}"
         sel == Param.SPEED && panel.value(Param.TEMP) > HOT_TEMP_C -> "über $HOT_TEMP_C °C höchstens ${level(MAX_SPEED_WHEN_HOT)}"
         job == null && s.reachable && s.tempC >= 45 -> "Topf noch ${s.tempC} °C warm"
         else -> ""
@@ -696,7 +697,7 @@ private fun ColumnScope.Cook(panel: Panel, grab: Modifier) {
 
     Header(title, "close", grab) { panel.cookOpen = false }
     Box(Modifier.weight(1f).fillMaxWidth(), Alignment.Center) { CookDial(panel, sel) }
-    How(panel, "stellt ${sel.label}", panel.phase == Phase.IDLE || panel.phase == Phase.RUNNING || panel.phase == Phase.PAUSED)
+    How(panel, "stellt ${panel.label(sel)}", panel.phase == Phase.IDLE || panel.phase == Phase.RUNNING || panel.phase == Phase.PAUSED)
     Row(Modifier.fillMaxWidth(), Arrangement.spacedBy(12.dp)) {
         Param.entries.forEach { ParamTile(panel, it, it == sel, Modifier.weight(1f).height(108.dp)) }
     }
@@ -705,7 +706,7 @@ private fun ColumnScope.Cook(panel: Panel, grab: Modifier) {
     }
     Row(Modifier.padding(top = 12.dp).fillMaxWidth(), Arrangement.spacedBy(12.dp)) {
         val manual = panel.runMode == "manual" || panel.runMode in INSERT_MAX_SPEED
-        val left = manual && panel.reverse
+        val left = manual && panel.reverse || panel.dough != null // kneading always pushes with the blunt side
         Target("reverse", panel::toggleReverse, Modifier.weight(1f).height(56.dp), manual, if (left) C.high else C.raised, CircleShape, Alignment.CenterStart) {
             Row(Modifier.padding(horizontal = 20.dp), Arrangement.spacedBy(12.dp), Alignment.CenterVertically) {
                 Icon("reverse", color = if (left) C.speed else C.dim)
@@ -744,7 +745,7 @@ private fun ParamTile(panel: Panel, p: Param, on: Boolean, modifier: Modifier) {
     val part by animateFloatAsState(panel.fraction(p), springOf(1f, 0.3f), label = "bar")
     Target(p.id, { panel.pick(p) }, modifier.then(if (on) Modifier.border(2.dp, tint(panel, p), shape) else Modifier), free, if (on) C.high else C.raised, shape) {
         Column(Modifier.fillMaxSize().padding(16.dp), Arrangement.SpaceBetween) {
-            Label(p.label, 14, color = C.dim)
+            Label(panel.label(p), 14, color = C.dim)
             Label(shown(panel, p), 32, weight = FontWeight.Medium)
             Bar(if (free) part else 0f, tint(panel, p))
         }
@@ -835,7 +836,7 @@ private fun describe(p: Pending): String {
     val change = p.change
     if (job != null) {
         parts += clock(job.durationS)
-        if (job.mode != "manual") parts += MODES.first { it.first == job.mode }.second
+        if (job.mode != "manual") parts += MODES.firstOrNull { it.first == job.mode }?.second ?: "Reinigen"
         job.tempC?.let { parts += "$it °C" }
         job.speedLevel?.let { parts += "Stufe ${level(it)}" + if (job.reverse) " links" else "" }
     } else if (change != null) {

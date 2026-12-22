@@ -58,6 +58,8 @@ val STATIONS = listOf(
 private const val RETRY_MS = 5_000L
 /** How long a station waits for the speaker to wake before the cooker plays it itself. */
 private const val WAKE_MS = 15_000L
+/** How long the hi-fi has to dial in after its Bluetooth connection is up; it takes half a second. */
+private const val DIAL_MS = 20_000L
 private const val ACTIVE_CHANGED = "android.bluetooth.a2dp.profile.action.ACTIVE_DEVICE_CHANGED" // hidden in the SDK
 
 /** Internet radio through the paired speaker or the cooker's own. It keeps playing while the screen rests. */
@@ -128,6 +130,12 @@ class Radio(private val context: Context, private val sony: Sony) {
     /** A station waits for the speaker to wake up and take the sound. */
     var waking by mutableStateOf(false)
         private set
+    /** The speaker is connected, whether it plays the sound or not. */
+    private var connected = false
+    /** Bluetooth restarts so that the hi-fi dials in again. */
+    var relinking by mutableStateOf(false)
+        private set
+    private var relinked = false // done once by itself, so a speaker that never dials in is left in peace
     private val wakeOver = Runnable { if (waking) { waking = false; connect() } } // it did not come: the cooker plays
 
     private fun sink(): BluetoothDevice? = bluetooth?.bondedDevices.orEmpty()
@@ -143,11 +151,12 @@ class Radio(private val context: Context, private val sony: Sony) {
     private fun look() {
         val device = sink()
         speaker = device?.name?.substringBefore(':')?.lowercase()?.replaceFirstChar { it.uppercase() }
-        val connected = device != null && a2dp?.getConnectionState(device) == BluetoothProfile.STATE_CONNECTED
+        connected = device != null && a2dp?.getConnectionState(device) == BluetoothProfile.STATE_CONNECTED
         onSpeaker = connected && hidden("getActiveDevice") == device
         // A speaker that connects takes all sound by itself; set to the cooker's own, it only stays in reach.
         if (connected && onSpeaker != (output == BLUETOOTH)) route()
-        if (waking && onSpeaker) {
+        if (connected && !relinked) main.postDelayed({ if (connected && !relinked && !sony.linked) relink() }, DIAL_MS)
+        if (waking && onSpeaker && bluetooth?.isEnabled == true) {
             waking = false
             main.removeCallbacks(wakeOver)
             connect()
@@ -159,6 +168,30 @@ class Radio(private val context: Context, private val sony: Sony) {
     /** Asks the paired speaker to connect; one in Bluetooth standby switches itself on. */
     fun toSpeaker() {
         hidden("connect", sink() ?: return)
+    }
+
+    /** Gets the hi-fi to take commands: wakes it, or when it is connected already lets it dial in again. */
+    fun reach() = if (connected) relink() else toSpeaker()
+
+    /**
+     * The hi-fi dials in only right after Bluetooth connects. After a restart of the cooker it is often
+     * connected before the app listens, and stays deaf until the next connection: so make one.
+     */
+    private fun relink() {
+        val bt = bluetooth ?: return
+        if (relinking || sony.linked) return
+        Log.i("Radio", "the hi-fi has not dialled in: restarting Bluetooth")
+        relinking = true
+        relinked = true
+        if (station != null && onSpeaker) { // silent meanwhile, look() starts it again on the speaker
+            release()
+            waking = true
+            main.postDelayed(wakeOver, 2 * DIAL_MS)
+        }
+        bt.disable()
+        main.postDelayed({ bt.enable() }, 6_000)
+        main.postDelayed({ if (!connected) toSpeaker() }, DIAL_MS)
+        main.postDelayed({ relinking = false }, 2 * DIAL_MS)
     }
 
     /** Sends the sound where [output] says. The speaker stays connected either way, so it still takes commands. */

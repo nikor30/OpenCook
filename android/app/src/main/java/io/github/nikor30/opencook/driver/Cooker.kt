@@ -296,8 +296,8 @@ class Cooker(private val open: () -> Link, private val pollMs: Long = 200, priva
             when (job.mode) {
                 "knead" -> {
                     runTemp = null
-                    runSpeed = KNEAD_LEVEL
-                    setJob(job.copy(tempC = null, speedLevel = null, reverse = false))
+                    runSpeed = job.dough.level
+                    setJob(job.copy(tempC = null, speedLevel = null, reverse = true))
                 }
                 "keep_warm" -> {
                     runTemp = set ?: 70
@@ -335,7 +335,7 @@ class Cooker(private val open: () -> Link, private val pollMs: Long = 200, priva
 
     fun resume() = call {
         val job = state.job ?: throw ControlError("Es gibt keinen pausierten Lauf von OpenCook.")
-        send("Fortsetzen", Method.PROCEED, proceedPayload(job.durationS, runTemp, runSpeed, job.reverse))
+        send("Fortsetzen", Method.PROCEED, proceedPayload(job.durationS, runTemp, runSpeed, job.reverse, job.mode == "clean"))
         quietUntil = now() + SILENCE_GRACE_MS
     }
 

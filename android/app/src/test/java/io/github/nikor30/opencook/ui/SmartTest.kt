@@ -1,6 +1,7 @@
 package io.github.nikor30.opencook.ui
 
 import io.github.nikor30.opencook.Guide
+import io.github.nikor30.opencook.driver.Dough
 import io.github.nikor30.opencook.driver.MAX_DURATION_S
 import io.github.nikor30.opencook.driver.checkClamps
 import io.github.nikor30.opencook.driver.checkInsert
@@ -13,7 +14,7 @@ class SmartTest {
     @Test
     fun everyProgrammeCooksWithinTheDriversLimits() {
         for (p in PROGRAMS) {
-            val g = Guide.parse(p.build(if (p.weigh != null) 250 else 0))
+            val g = Guide.parse(p.build(if (p.weigh != null) if (p.max < POT_MAX_G) p.max else 250 else 0))
             assertTrue(p.name, g.stages.any { it.job != null })
             assertTrue("${p.name} fits the bowl", g.potG <= POT_MAX_G)
             for (job in g.stages.mapNotNull { it.job }) {
@@ -31,7 +32,36 @@ class SmartTest {
         val pizza = Guide.parse(PROGRAMS.first { it.name == "Pizzateig" }.build(500))
         assertEquals("knead", pizza.stages[0].job!!.mode)
         assertEquals(listOf(310, 5, 13, 10), pizza.stages[0].items.map { it.grams }) // 62 % water, 1 % yeast, 2.5 % salt, 2 % oil
-        assertTrue(pizza.stages[1].optional) // letting it rise is up to the cook
+        assertEquals(Dough.FIRM, pizza.stages[0].job!!.dough)
+        assertTrue(pizza.stages[1].optional && pizza.stages[2].optional) // kneading on and letting it rise are up to the cook
+    }
+
+    @Test
+    fun breadIsKneadedByItsFlour() {
+        fun bread(name: String) = Guide.parse(PROGRAMS.first { it.name == name }.build(500))
+        val wheat = bread("Weizenbrot")
+        assertEquals(listOf("manual", null, "knead", "knead", "manual"), wheat.stages.map { it.job?.mode })
+        assertEquals(listOf("Wasser"), wheat.stages[0].items.map { it.name }) // yeast and salt only after the rest
+        assertEquals(listOf("frische Hefe", "Salz"), wheat.stages[2].items.map { it.name })
+        assertEquals(90, wheat.stages[2].job!!.let { it.dough.net(it.durationS) })
+        assertEquals(Dough.SPELT, bread("Dinkelbrot").stages[2].job!!.dough)
+        val rye = bread("Roggenmischbrot")
+        assertEquals(Dough.RYE, rye.stages[0].job!!.dough)
+        assertEquals(4, rye.stages[0].items.size)
+        assertEquals(1, rye.finish.size)
+    }
+
+    @Test
+    fun theWaterMakesUpForTheFriction() {
+        assertEquals(listOf(20, 18, 23, 30), listOf(waterTemp(Dough.WHEAT, 0.68), waterTemp(Dough.FIRM, 0.62), waterTemp(Dough.SPELT, 0.62), waterTemp(Dough.RYE, 0.72)))
+    }
+
+    @Test
+    fun cleaningProgrammesRunInTheCleaningMode() {
+        val dough = Guide.parse(PROGRAMS.first { it.name == "Teigreste lösen" }.build(0))
+        assertEquals(listOf("clean", "clean"), dough.stages.mapNotNull { it.job?.mode })
+        assertTrue(dough.stages[1].auto)
+        assertEquals("Spülen", dough.stages[1].title)
     }
 
     @Test

@@ -140,11 +140,9 @@ fun ColumnScope.RadioSheet(panel: Panel, grab: Modifier) {
             Segments(listOf("Im Gerät", speaker), Radio.OUTPUTS.indexOf(radio.output), listOf("radio-out-local", "radio-out-bluetooth"), modifier = Modifier.weight(1f)) {
                 radio.outputTo(Radio.OUTPUTS[it])
             }
-            // Once the speaker takes commands, this leads to them: its sources, stations and sound.
-            if (panel.sony.linked) {
-                Target("radio-speaker", { panel.open("sony") }, Modifier.height(56.dp), color = C.raised, shape = CircleShape) {
-                    Label("$speaker steuern", 16, Modifier.padding(horizontal = 24.dp), weight = FontWeight.Medium)
-                }
+            // The speaker's own sources, stations and sound; while it takes no commands, the way to get it back.
+            Target("radio-speaker", { panel.open("sony") }, Modifier.height(56.dp), color = C.raised, shape = CircleShape) {
+                Label("$speaker steuern", 16, Modifier.padding(horizontal = 24.dp), weight = FontWeight.Medium)
             }
         }
     }

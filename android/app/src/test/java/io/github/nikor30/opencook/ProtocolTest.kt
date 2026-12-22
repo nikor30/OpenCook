@@ -1,6 +1,7 @@
 package io.github.nikor30.opencook
 
 import io.github.nikor30.opencook.driver.ControlError
+import io.github.nikor30.opencook.driver.Dough
 import io.github.nikor30.opencook.driver.Job
 import io.github.nikor30.opencook.driver.buildProfile
 import io.github.nikor30.opencook.driver.decodeFrame
@@ -39,6 +40,22 @@ class ProtocolTest {
         assertEquals("error", attempt { buildProfile(Job("whisk", 180, speedLevel = 11)) })
         assertEquals("error", attempt { buildProfile(Job("gentle", 600, 95, 3, reverse = true)) })
         assertEquals(buildProfile(Job(durationS = 600, tempC = 95, speedLevel = 2, reverse = true)).hex(), buildProfile(Job("gentle", 600, 95, 2, reverse = true)).hex())
+    }
+
+    /** Every dough is pushed in reverse (type 2), in pulses of at most 4 of 6 s, and never heated. */
+    @Test fun kneadingTurnsBackwards() {
+        for (d in Dough.entries) {
+            val p = buildProfile(Job("knead", d.seconds, 100, 20, dough = d))
+            assertEquals(d.name, listOf(2, d.level * 5, 6, d.onS), p.slice(36..39).map { it.toInt() })
+            assertEquals(0, p[32].toInt())
+        }
+    }
+
+    @Test fun cleaningChangesDirectionWithinTheHotLimit() {
+        assertEquals(listOf(3, 60, 6, 4), buildProfile(Job("clean", 90, 60, 12)).slice(36..39).map { it.toInt() })
+        assertEquals("error", attempt { buildProfile(Job("clean", 90, 100, 12)) })
+        assertEquals("error", attempt { buildProfile(Job("clean", 90, 60)) })
+        assertEquals(3, proceedPayload(90, 60, 12, false, clean = true)[3].toInt())
     }
 
     @Test fun frames() {

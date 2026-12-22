@@ -499,9 +499,12 @@ fun ColumnScope.SonySheet(panel: Panel, grab: Modifier) {
     Header(radio.speaker ?: "Anlage", "close-tool", grab) { panel.open(null) }
     if (!sony.linked) {
         Label(
-            "Die Anlage meldet sich von selbst, sobald sie sich über Bluetooth verbindet.", 20,
+            if (radio.relinking) "Bluetooth startet neu, die Anlage meldet sich gleich." else "Die Anlage nimmt gerade keine Befehle an. Neu verbinden dauert etwa 20 Sekunden, das Radio setzt kurz aus.", 20,
             Modifier.weight(1f).fillMaxWidth().padding(top = 48.dp), C.dim, lines = 3, align = TextAlign.Center,
         )
+        Row(Modifier.fillMaxWidth().padding(bottom = 28.dp).height(88.dp)) {
+            Action("sony-reach", "Neu verbinden", C.accent, C.ink, Modifier.fillMaxSize(), !radio.relinking, radio::reach)
+        }
         return
     }
     var view by remember { mutableStateOf("") } // "": what plays, "arrange": the places of the stations, "tone": the equalizer

@@ -4,6 +4,8 @@ plugins {
     id("org.jetbrains.kotlin.plugin.compose")
 }
 
+fun git(vararg args: String) = providers.exec { commandLine("git", *args) }.standardOutput.asText.get().trim()
+
 android {
     namespace = "io.github.nikor30.opencook"
     compileSdk = 34
@@ -13,8 +15,9 @@ android {
         // Built for one device: the cooker runs Android 10 and will not get anything newer.
         minSdk = 29
         targetSdk = 29
-        versionCode = 1
-        versionName = "0.1.0"
+        // Counts the commits: Android refuses to put an older build over a newer one.
+        versionCode = git("rev-list", "--count", "HEAD").toInt()
+        versionName = "0.2.0-" + git("rev-parse", "--short", "HEAD")
     }
     buildTypes {
         release {

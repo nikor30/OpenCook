@@ -567,3 +567,22 @@ PYTHONPATH=core python tools/android_vectors.py   # Testvektoren für den Kotlin
   Textfelder gehen nur per Berührung. Rückfall-APK: `research/private/apk-backup/`.
   Emulator: Release-Build und Emulator nacheinander, zusammen reicht der Speicher von claudehome nicht. Alle früheren „NICHT committet“
   sind damit erledigt.
+- 2026-12-22: **REWE-Thermomix-Sammlung in Mealie, für Bimbi umgeschrieben:** 46 von 47 Rezepten (Peperoni-Baguettes kann Mealie nicht lesen; REWE
+  sperrt direkte Abrufe mit 403, geholt wurde nur über Mealies eigenen Import). Texte, Werkzeug und Originale liegen in
+  `research/private/mealie-backup/` (`rewe_bimbi.py`, `rewe_write.py`, `rewe-original-2026-12-22.json`), NICHT im Repo. Durch den Parser des
+  geführten Kochens (`Guide.parse`) geprüft, am echten Topf NICHT gekocht. Wortregeln, damit im richtigen Schritt gewogen wird: gleicher Anfang
+  (5 Buchstaben) oder gleiches Ende zählt als dieselbe Zutat („Kokosraspeln“ zieht „Kokosöl“ mit, „Zucker“ auch „Puderzucker“, „Leitungswasser“
+  auch „Wasser“); kommt eine Zutat zweimal vor, muss sie beide Male exakt gleich heißen; „kneten“ ohne Temperatur wird zum Knetmodus.
+- 2026-12-22 abends: **Kneten rückwärts, Teigsorten, Reinigungsprogramme, Sony meldet sich wieder von selbst.** Das Werks-Kneten (Typ 5) dreht
+  überwiegend vorwärts = schneidet. Jetzt `Dough` (`driver/Protocol.kt`): Typ 2 (Linkslauf), stoßweise, Stufe/Einschaltdauer je 6 s:
+  Weizen 4,5/3 s, Fester Teig 4/3 s, Butterteig 4,5/4 s, Dinkel 4/2 s, Roggen 3/3 s. Erkannt aus den gewogenen Zutaten (`Guide.dough`) oder
+  Rezeptfeld `dough`; im manuellen Kneten steht die Teigsorte an der Stelle der Stufe. Brote (AI-Cooking): Quellzeit vor dem Salz, Wassertemperatur
+  gerechnet (`waterTemp`, Reibungswärme ist geschätzt → mit Thermometer eichen, Ziel 24–26 °C), höchstens 500 g Mehl (Motorschutz E20).
+  Neuer Modus `clean` (Typ 3, wechselnde Richtung) für Vorspülen, Teigreste lösen, Tiefenreinigung; nach außen heißt er `manual`.
+  Core kennt nur Weizen (gleiche Bytes, Vektoren neu). NICHT am echten Topf gelaufen: stoßweiser Linkslauf, Teigwärme, alle Zeiten.
+  **Sony:** nach einem Neustart von Bimbi verbindet sich die Anlage, bevor die App lauscht, und bleibt taub. `Radio.look` startet Bluetooth deshalb
+  einmal je App-Start selbst neu, wenn sich 20 s lang niemand einwählt; der Knopf „Sony steuern“ bleibt immer da, mit „Neu verbinden“.
+  Das Bluetooth-Aus/Ein von Hand nach einer Installation entfällt damit; die Anlage springt dabei auf den Bluetooth-Eingang.
+  **Versionen:** `versionCode` = Zahl der Commits, `versionName` mit Git-Hash → Android lehnt eine ältere App über einer neueren ab.
+  Erst committen, dann den Release bauen. Der Signaturschlüssel `/root/.android/debug.keystore` ist unersetzlich (sonst nur Neuinstallation
+  mit Datenverlust), Kopie in `research/private/apk-backup/`.

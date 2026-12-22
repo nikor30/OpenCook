@@ -148,7 +148,7 @@ def test_keep_warm_and_knead_use_the_programme_profiles(sim: C3osSimulator, tmp_
         only_time = c.put("/api/control/run", json={"speed_level": 2})
 
     assert keep_warm[7] == 0x01
-    assert knead[36:40] == bytes((5, 45, 6, 3))  # speed type 5, raw 45, cycle 6, ratio 3
+    assert knead[36:40] == bytes((2, 45, 6, 3))  # reverse, raw 45, cycle 6, ratio 3
     assert only_time.status_code == 409
 
 

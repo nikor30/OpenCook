@@ -201,7 +201,15 @@ mit passenden Phasenwerten, gestartet per `START_COOK_SET` wie ein manueller Lau
 | Dampfgaren (3) | 30 min **110 °C**, Motor aus, motor cycle 250 / ratio 1 | 0x84 |
 
 - **Neue speed types:** 3 = Intervall (vermutlich an/aus nach motor cycle/ratio, für Reinigung), 5 = Kneten.
-  Bisher kennt der Treiber nur 0/1/2. Bedeutung von cycle/ratio noch nicht live geprüft.
+  cycle = Periode in s, ratio = Einschaltdauer in s (live gemessen, siehe oben).
+- **cycle/ratio gelten auch für die normalen Richtungen:** das Schmoren (Typ 2, 60/10) und ein Werksrezept (Typ 2,
+  Betrag 10, 20/10) rühren damit stoßweise rückwärts.
+- **Kneten in OpenCook weicht bewusst ab (2026-12-22):** Typ 5 dreht überwiegend vorwärts, also mit der Schneide in den
+  Teig. OpenCook sendet Typ 2 (rückwärts) mit cycle 6 und je Teigsorte eigener Stufe und Einschaltdauer
+  (`Dough` in `driver/Protocol.kt`). Am echten Gerät noch NICHT gelaufen: sollte der MCU cycle/ratio bei Typ 2 hier
+  ignorieren, liefe der Motor durchgehend rückwärts.
+- **Reinigen in OpenCook** = Typ 3 mit cycle 6 / ratio 4 wie das Original, aber mit den eigenen Grenzen: nach dem
+  Auskochen (105 °C) nur Stufe 3 statt 6, weil das Wasser noch fast kocht.
 - **Header-Byte 7** wird von keinem App-Setter angefasst, ist aber je Modus verschieden (0x01 Warmhalten, 0x84 Dampf,
   sonst 0x81). Hypothese: steuert Betriebsart (z. B. `status=2 keep_warm` statt `finish`). Unser Default sendet 0x81.
 - Zusätzliche Phasenfelder `power`/`power cycle`/`power rate` (+33..+35) und `migration temp` (+31) sind je Modus

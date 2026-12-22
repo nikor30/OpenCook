@@ -48,7 +48,6 @@ import androidx.compose.ui.unit.dp
 import io.github.nikor30.opencook.Guide
 import io.github.nikor30.opencook.Item
 import io.github.nikor30.opencook.Stage
-import io.github.nikor30.opencook.driver.KNEAD_LEVEL
 import io.github.nikor30.opencook.driver.Phase
 import io.github.nikor30.opencook.driver.SPEED_LEVELS
 import kotlin.math.roundToInt
@@ -178,7 +177,7 @@ private fun Chips(stage: Stage) {
     val parts = listOfNotNull(
         clock(job.durationS),
         job.tempC?.let { "$it °C" },
-        if (job.mode == "knead") "Kneten" else job.speedLevel?.let { "Stufe ${step(it)}" + if (job.reverse) " ↺" else "" },
+        if (job.mode == "knead") "Kneten ↺ ${job.dough.label}" else job.speedLevel?.let { "Stufe ${step(it)}" + if (job.reverse) " ↺" else "" },
         "ohne Messbecher".takeIf { stage.text.contains("ohne Messbecher", true) },
     )
     Row(Modifier.fillMaxWidth(), Arrangement.spacedBy(10.dp), Alignment.CenterVertically) {
@@ -510,8 +509,9 @@ private fun ColumnScope.Running(panel: Panel, g: Guide, stage: Stage) {
     if (s.fault != 0) Warn(faultText(s.fault), null)
     if (panel.lidOpen) Warn("Deckel offen? Topf ${s.tempC} °C", "Vorsicht, heißer Dampf und Spritzer.")
     val knead = job.mode == "knead"
+    val clean = job.mode == "clean"
     val heat = job.tempC
-    val speed = if (knead) KNEAD_LEVEL else job.speedLevel ?: 0
+    val speed = if (knead) job.dough.level else job.speedLevel ?: 0
     Column(Modifier.fillMaxWidth().glass(C.low, RoundedCornerShape(32.dp)).padding(vertical = 26.dp, horizontal = 24.dp), horizontalAlignment = Alignment.CenterHorizontally, verticalArrangement = Arrangement.spacedBy(20.dp)) {
         Box(Modifier.size(440.dp), Alignment.Center) {
             Canvas(Modifier.fillMaxSize()) {
@@ -537,7 +537,7 @@ private fun ColumnScope.Running(panel: Panel, g: Guide, stage: Stage) {
         Row(Modifier.fillMaxWidth()) {
             Legend("Zeit", C.accent, clock(left), null)
             Legend("Temperatur", if (heat != null) C.hot else C.dim, if (heat != null) "${s.tempC} / $heat °C" else "aus", if (heat == null) "im Topf ${s.tempC} °C" else null)
-            Legend(if (knead) "Kneten" else "Stufe ${step(speed)}" + if (job.reverse) " ↺" else " ↻", C.speed, "${number(s.motorRpm)} U/min", if (knead) "stoßweise" else if (job.reverse) "Linkslauf" else null)
+            Legend(if (knead) "Kneten ↺" else "Stufe ${step(speed)}" + if (clean) " ↺↻" else if (job.reverse) " ↺" else " ↻", C.speed, "${number(s.motorRpm)} U/min", if (knead) "stoßweise, ${job.dough.label}" else if (clean) "wechselnd" else if (job.reverse) "Linkslauf" else null)
         }
     }
     stage.meanwhile?.let {

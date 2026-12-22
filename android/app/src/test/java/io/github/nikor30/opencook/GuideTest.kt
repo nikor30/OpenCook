@@ -1,5 +1,6 @@
 package io.github.nikor30.opencook
 
+import io.github.nikor30.opencook.driver.Dough
 import org.json.JSONArray
 import org.json.JSONObject
 import org.junit.Assert.assertEquals
@@ -127,6 +128,24 @@ class GuideTest {
         assertEquals("Unterheben", g.stages[1].title)
         assertNull(g.stages[2].job!!.speedLevel)
         assertEquals(listOf("Form", "Backofen"), g.extras)
+    }
+
+    @Test
+    fun theFlourDecidesHowItIsKneaded() {
+        fun dough(vararg items: Pair<String, Int>) = Guide.dough(items.map { Item(it.first, it.second, "", "") })
+        assertEquals(Dough.WHEAT, dough("Mehl" to 500, "Wasser" to 340, "Hefe" to 10))
+        assertEquals(Dough.FIRM, dough("Mehl" to 440, "Milch" to 250, "Butter" to 35, "Hefe" to 20))
+        assertEquals(Dough.RICH, dough("Mehl" to 500, "Milch" to 250, "Butter" to 80, "frische Hefe" to 20))
+        assertEquals(Dough.FIRM, dough("Mehl" to 250, "Butter" to 125)) // shortcrust
+        assertEquals(Dough.SPELT, dough("Dinkelmehl Type 630" to 300, "Mehl" to 100, "Wasser" to 260))
+        assertEquals(Dough.RYE, dough("Roggenmehl" to 200, "Weizenmehl" to 250, "Buttermilch" to 320))
+        assertEquals(Dough.WHEAT, dough("Kartoffeln" to 500))
+        // What was decanted before is not in the dough.
+        val g = recipe(
+            listOf(ingredient("Butter", 200.0, "g"), ingredient("Mehl", 500.0, "g"), ingredient("Wasser", 340.0, "g"), ingredient("Hefe", 10.0, "g")),
+            listOf(machine("Butter zugeben, 1 Min./50°C/Stufe 2 schmelzen und umfüllen.", 60, 4, 50), machine("Mehl, Wasser und Hefe zugeben, 3 Min./Teig-Modus kneten.", 180, null)),
+        )
+        assertEquals(Dough.WHEAT, g.stages.last { it.job != null }.job!!.dough)
     }
 
     @Test

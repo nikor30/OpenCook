@@ -27,13 +27,13 @@ import io.github.nikor30.opencook.RecipeStep
 import io.github.nikor30.opencook.Dish
 import io.github.nikor30.opencook.Fridge
 import io.github.nikor30.opencook.Tile
+import io.github.nikor30.opencook.driver.Dough
 import io.github.nikor30.opencook.driver.Change
 import io.github.nikor30.opencook.driver.ControlError
 import io.github.nikor30.opencook.driver.CookerState
 import io.github.nikor30.opencook.driver.HOT_TEMP_C
 import io.github.nikor30.opencook.driver.INSERT_MAX_SPEED
 import io.github.nikor30.opencook.driver.Job
-import io.github.nikor30.opencook.driver.KNEAD_LEVEL
 import io.github.nikor30.opencook.driver.KEEP_WARM_MAX_C
 import io.github.nikor30.opencook.driver.KEEP_WARM_MIN_C
 import io.github.nikor30.opencook.driver.MAX_SPEED_WHEN_HOT
@@ -53,6 +53,7 @@ val TIMES = (5..60 step 5) + (90..600 step 30) + (660..3600 step 60) + (3900..54
 val TEMPS = listOf(0) + (35..150 step 5)
 private val WARM = (KEEP_WARM_MIN_C..KEEP_WARM_MAX_C step 5).toList()
 private val SPEEDS = (0..SPEED_LEVELS).toList()
+private val DOUGHS = Dough.entries.map { it.ordinal }
 private val SPEEDS_HOT = (0..MAX_SPEED_WHEN_HOT).toList()
 
 enum class Param(val id: String, val label: String) {
@@ -208,12 +209,16 @@ class Panel(private val app: App) {
     val heat by derivedStateOf { if (job?.tempC != null) ((state.tempC - 30) / 70f).coerceIn(0.15f, 1f) else 0f }
     val runMode get() = job?.mode ?: mode
     val reverse get() = editReverse ?: job?.reverse ?: draftReverse
+    /** The dough that is kneaded or set up; null in every other mode. */
+    val dough get() = if (runMode == "knead") job?.dough ?: Dough.entries[draft.getValue(Param.SPEED)] else null
+    fun label(p: Param) = if (p == Param.SPEED && dough != null) "Teig" else p.label
     val edited get() = edits.isNotEmpty()
 
     /** The values a setting may take right now; null = fixed by the programme. */
     fun values(p: Param): List<Int>? = when {
         p == Param.TIME -> TIMES
-        runMode == "knead" -> null
+        runMode == "knead" -> if (p == Param.SPEED && job == null) DOUGHS else null // here the "speed" is the kind of dough
+        runMode == "clean" -> null
         p == Param.TEMP -> if (runMode != "keep_warm") TEMPS else if (job == null) WARM else null // running, only its time can change
         runMode == "keep_warm" -> null
         else -> (if (value(Param.TEMP) > HOT_TEMP_C) SPEEDS_HOT else SPEEDS).filter { it <= (INSERT_MAX_SPEED[runMode] ?: SPEED_LEVELS) }
@@ -257,6 +262,7 @@ class Panel(private val app: App) {
             main.postDelayed(flush, 700) // send once the hand has stopped
         } else {
             draft[p] = v
+            if (p == Param.SPEED && mode == "knead") draft[Param.TIME] = Dough.entries[v].seconds
         }
     }
 
@@ -273,6 +279,7 @@ class Panel(private val app: App) {
 
     fun choose(m: String) {
         if (job != null || m == mode) return
+        if (mode == "knead") draft[Param.SPEED] = 0 // was a dough, not a speed
         mode = m
         draftName = null
         when (m) {
@@ -327,7 +334,7 @@ class Panel(private val app: App) {
         val speed = draft.getValue(Param.SPEED)
         return when (mode) {
             "keep_warm" -> Job("keep_warm", time, temp, name = "Warmhalten")
-            "knead" -> Job("knead", time, name = "Kneten")
+            "knead" -> Job("knead", time, name = "Kneten", dough = Dough.entries[speed])
             "whisk", "gentle" -> Job(mode, time, temp.takeIf { it > 0 }, speed.takeIf { it > 0 }, draftReverse && speed > 0, draftName ?: MODES.first { it.first == mode }.second)
             else -> Job("manual", time, temp.takeIf { it > 0 }, speed.takeIf { it > 0 }, draftReverse && speed > 0, draftName ?: "Manuell")
         }
@@ -807,7 +814,7 @@ class Panel(private val app: App) {
     val childNow get() = kidLock && profile in kids && !childUnlocked
 
     fun kidBlocks(job: Job?) = job != null && childNow && job.mode != "keep_warm" &&
-        ((job.tempC ?: 0) > HOT_TEMP_C || (if (job.mode == "knead") KNEAD_LEVEL else job.speedLevel ?: 0) > KID_MAX_SPEED)
+        ((job.tempC ?: 0) > HOT_TEMP_C || (if (job.mode == "knead") job.dough.level else job.speedLevel ?: 0) > KID_MAX_SPEED)
 
     private fun parentFor(job: Job?, action: () -> Unit) {
         if (!kidBlocks(job)) return action()

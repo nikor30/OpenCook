@@ -42,8 +42,9 @@ LABELS = {
 SILENCE_GRACE_S = 15.0  # lid lock: the MCU is silent for up to ~10 s after START / PROCEED
 STOP_RETRY_S = 12.0
 MANUAL_NAME = "Manuell"
-# The stock app's kneading programme: raw speed 45, 3 s on in every 6 s (verified live).
-KNEAD_LEVEL, _KNEAD_MODE, _KNEAD_CYCLE, _KNEAD_RATIO = 9, 5, 6, 3
+# Kneading in reverse, 3 s on in every 6 s: the blunt side of the blades pushes the dough. The stock
+# programme (speed type 5) runs mostly forward and cuts it. The kinds of dough are up to the app.
+KNEAD_LEVEL, _KNEAD_CYCLE, _KNEAD_RATIO = 9, 6, 3
 _IO_ERRORS = (TransportError, ProtocolError, OSError, ValueError)
 
 
@@ -53,7 +54,7 @@ def _phases(job: Job) -> list[Phase]:
             Phase(
                 job.duration_s,
                 speed_level=KNEAD_LEVEL,
-                motor_mode=_KNEAD_MODE,
+                reverse=True,
                 motor_cycle=_KNEAD_CYCLE,
                 motor_ratio=_KNEAD_RATIO,
             )

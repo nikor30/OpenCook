@@ -1,5 +1,6 @@
 package io.github.nikor30.opencook
 
+import io.github.nikor30.opencook.driver.Dough
 import io.github.nikor30.opencook.driver.INSERT_MAX_SPEED
 import io.github.nikor30.opencook.driver.Job
 import io.github.nikor30.opencook.driver.SPEED_LEVELS
@@ -112,6 +113,8 @@ class Guide(
             var inUse = listOf<String>()
             var lastRun = false
             var seconds = 0
+            val bowl = ArrayList<Item>() // in the pot by now: tells which dough is kneaded
+            val named = Dough.entries.firstOrNull { it.name == recipe.optString("dough") }
             for (s in 0 until steps.length()) {
                 val step = steps.getJSONObject(s)
                 var text = GRAMS_IN_TEXT.replace(step.optString("text").trim()) { "${Math.round(it.groupValues[1].toInt() * factor)}${it.groupValues[2]}" }
@@ -131,6 +134,7 @@ class Guide(
                     text = text.replaceFirstChar { it.titlecase(GERMAN) }
                 }
                 val items = claim(text, ingredients, keys, claimed)
+                bowl += items
                 val puts = TOOLS.filter { it.second.containsMatchIn(text) && !OFF.containsMatchIn(text) }.map { it.first }
                 // An insert the recipe never says to take off, but this run is too fast for, has to come off now.
                 val level = machine?.optJSONObject("speed")?.let(::level) ?: 0
@@ -142,7 +146,7 @@ class Guide(
                     continue
                 }
                 val optional = OPTIONAL.containsMatchIn(text)
-                val job = machine?.let { job(it, text, title(text), inUse) }
+                val job = machine?.let { job(it, text, title(text), inUse, named ?: dough(bowl)) }
                 if (job != null) seconds += job.durationS
                 stages += Stage(
                     title = if (job != null) title(text) else "Handgriff",
@@ -157,6 +161,7 @@ class Guide(
                     inUse = inUse,
                 )
                 lastRun = job != null
+                if (text.contains("umfüllen", true) || "Umfüllen" in after) bowl.clear()
                 after.forEach {
                     stages += hand(it, inUse)
                     lastRun = false
@@ -204,7 +209,7 @@ class Guide(
         }
 
         /** [inUse]: what is on the blades, from this step or an earlier one; its limit holds until it comes off. */
-        private fun job(m: JSONObject, text: String, name: String, inUse: List<String>): Job {
+        private fun job(m: JSONObject, text: String, name: String, inUse: List<String>, dough: Dough): Job {
             val speed = m.optJSONObject("speed")
             val level = speed?.let(::level)?.takeIf { it > 0 }
             val temp = if (m.isNull("temp_c")) null else m.optInt("temp_c").takeIf { it > 0 }
@@ -212,9 +217,27 @@ class Guide(
             val duration = m.optInt("duration_s")
             val mode = when {
                 Regex("knetstufe|kneten|teig-modus", RegexOption.IGNORE_CASE).containsMatchIn(text) && temp == null -> "knead"
+                text.contains("Reinigungs-Modus", true) -> "clean"
                 else -> inUse.firstNotNullOfOrNull { INSERT_MODES[it] } ?: "manual"
             }
-            return if (mode == "knead") Job("knead", duration, name = name) else Job(mode, duration, temp, level, reverse && level != null, name)
+            return if (mode == "knead") Job("knead", duration, name = name, dough = dough) else Job(mode, duration, temp, level, reverse && level != null, name)
+        }
+
+        /** Which dough lies in the pot, from what was weighed: flour, liquid and fat decide how it wants to be kneaded. */
+        fun dough(items: List<Item>): Dough {
+            fun sum(vararg words: String) = items.filter { i -> words.any { i.name.contains(it, true) } }.sumOf { it.grams ?: 0 }.toDouble()
+            val flour = sum("mehl")
+            if (flour == 0.0) return Dough.WHEAT
+            val milk = sum("buttermilch")
+            val fat = sum("butter", "margarine", "schmalz", "öl") - milk
+            val liquid = sum("wasser", "milch", "bier", "joghurt", "quark")
+            return when {
+                sum("roggenmehl", "roggenvollkornmehl") >= 0.4 * flour -> Dough.RYE
+                sum("dinkelmehl", "dinkelvollkornmehl") >= 0.5 * flour -> Dough.SPELT
+                fat >= 0.1 * flour && items.any { it.name.contains("hefe", true) } -> Dough.RICH
+                fat >= 0.3 * flour || liquid > 0 && liquid < 0.6 * flour -> Dough.FIRM // shortcrust, rolls
+                else -> Dough.WHEAT
+            }
         }
 
         /** The verb after the settings: "15 Min./100°C/Linkslauf/Stufe 1 ohne Messbecher köcheln lassen" → "Köcheln". */

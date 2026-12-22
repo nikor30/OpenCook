@@ -110,7 +110,7 @@ class Api(port: Int, private val control: Control, private val radio: Radio, pri
 
     private fun hifi(b: JSONObject) {
         // Asleep the hi-fi is not linked; asking it for Bluetooth sound wakes it, and it dials in again.
-        if (b.flag("on") == true && !sony.linked) return radio.toSpeaker()
+        if (b.flag("on") == true && !sony.linked) return radio.reach()
         if (!sony.linked) throw ControlError("Die Anlage ist nicht verbunden.")
         if (b.flag("on") == false) return sony.off()
         b.text("source")?.let { name ->
@@ -231,7 +231,7 @@ class Api(port: Int, private val control: Control, private val radio: Radio, pri
         fun change(b: JSONObject) = Change(b.int("duration_s"), b.int("temp_c"), b.int("speed_level"), b.flag("reverse"))
 
         fun Job.json(): JSONObject = JSONObject()
-            .put("mode", if (mode in INSERT_MAX_SPEED) "manual" else mode) // the core knows only its own three
+            .put("mode", if (mode in INSERT_MAX_SPEED || mode == "clean") "manual" else mode) // the core knows only its own three
             .put("duration_s", durationS)
             .put("temp_c", tempC ?: JSONObject.NULL)
             .put("speed_level", speedLevel ?: JSONObject.NULL)

@@ -17,6 +17,7 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.unit.dp
+import io.github.nikor30.opencook.driver.Dough
 import io.github.nikor30.opencook.driver.SPEED_LEVELS
 import org.json.JSONArray
 import org.json.JSONObject
@@ -28,7 +29,7 @@ import kotlin.math.roundToInt
  * recipe is then written for that weight. Times and temperatures are starting values, not yet
  * cooked on the real pot.
  */
-class Program(val name: String, val sub: String, val picture: String, val weigh: String? = null, val build: (Int) -> JSONObject)
+class Program(val name: String, val sub: String, val picture: String, val weigh: String? = null, val max: Int = POT_MAX_G, val build: (Int) -> JSONObject)
 
 // [level]: the cooker's level (1–10); hot runs are capped by the driver anyway.
 private fun run(text: String, seconds: Int, temp: Int?, level: Int?, reverse: Boolean = false) = JSONObject()
@@ -50,17 +51,50 @@ private fun recipe(id: String, title: String, servings: Int?, items: List<JSONOb
 )
 private fun part(w: Int, f: Double) = (w * f).roundToInt()
 
-private fun dough(name: String, picture: String, water: Double, salt: Double, yeast: Double, oil: Double) =
-    Program(name, "Mehl wiegen, Bimbi rechnet den Rest", picture, "Mehl") { flour ->
-        recipe(
-            name.lowercase(), name, null,
-            listOfNotNull(g("lauwarmes Wasser", part(flour, water)), g("frische Hefe", part(flour, yeast)), g("Salz", part(flour, salt)), if (oil > 0) g("Olivenöl", part(flour, oil)) else null),
-            listOf(
-                run("Wasser, Hefe, Salz" + (if (oil > 0) " und Olivenöl" else "") + " zugeben, 3 Min./Teig-Modus kneten.", 180, null, null),
-                run("Nach Belieben: Teig im geschlossenen Topf 45 Min./35°C gehen lassen.", 2700, 35, null),
-            ),
-        )
-    }
+/**
+ * The water temperature that leaves the dough at [Dough.endC] after [seconds] of kneading: friction warms
+ * it by [Dough.heat] per minute the motor turns, water stores 4.19 J/gK, flour 1.8.
+ * shortcut: flour and kitchen at 21 °C, dough losing nothing to the bowl.
+ */
+fun waterTemp(dough: Dough, water: Double, seconds: Int = dough.seconds): Int {
+    val mixed = dough.endC - dough.heat * dough.net(seconds) / 60
+    return (((water * 4.19 + 1.8) * mixed - 1.8 * 21) / (water * 4.19)).roundToInt()
+}
+
+/** Above this the motor protection may trip (E20): Xiaomi's own dough has 450 g flour. */
+private const val MAX_FLOUR_G = 500
+
+private fun minutes(s: Int) = "${s / 60} Min."
+
+/**
+ * A dough for the flour on the scale; the parts are shares of the flour. [rest]: minutes flour and water
+ * swell before the salt goes in (autolysis): the gluten forms by itself and the kneading gets shorter.
+ */
+private fun dough(
+    name: String, sub: String, picture: String, kind: Dough, water: Double, salt: Double, yeast: Double, oil: Double = 0.0,
+    flour: String = "Mehl", sour: Double = 0.0, rest: Int = 0, bake: String? = null,
+) = Program(name, sub, picture, flour, MAX_FLOUR_G) { w ->
+    val more = listOfNotNull("Hefe", "Salz", "Olivenöl".takeIf { oil > 0 }, "Sauerteigpulver".takeIf { sour > 0 })
+    val list = more.dropLast(1).joinToString(", ") + " und " + more.last()
+    val time = minutes(kind.seconds)
+    recipe(
+        name.lowercase(), name, null,
+        listOfNotNull(
+            g("Wasser (${waterTemp(kind, water)} °C)", part(w, water)), g("frische Hefe", part(w, yeast)), g("Salz", part(w, salt)),
+            if (oil > 0) g("Olivenöl", part(w, oil)) else null, if (sour > 0) g("Sauerteigpulver", part(w, sour)) else null,
+        ),
+        listOfNotNull(
+            if (rest > 0) run("Wasser zugeben, 30 Sek./Linkslauf/Stufe 3 vermischen.", 30, null, 3, true) else null,
+            if (rest > 0) hand("Deckel zu und $rest Min. quellen lassen. Danach ist er schneller geknetet.") else null,
+            run((if (rest > 0) list else "Wasser, $list") + " zugeben, $time/Teig-Modus kneten.", kind.seconds, null, null),
+            if (kind != Dough.RYE) run("Nach Belieben: Fensterprobe. Reißt der Teig beim Dünnziehen sofort, noch 1 Min./Teig-Modus nachkneten. Ideal sind ${kind.endC} °C im Teig.", 60, null, null) else null,
+            run("Nach Belieben: Teig im geschlossenen Topf 45 Min./35°C gehen lassen.", 2700, 35, null),
+            bake?.let(::hand),
+        ),
+    ).also { it.getJSONObject("recipe").put("dough", kind.name) }
+}
+
+private fun clean(text: String, seconds: Int, temp: Int?, level: Int?) = run("$text (Reinigungs-Modus).", seconds, temp, level)
 
 private fun sousVide(what: String, picture: String, temp: Int, minutes: Int) = Program("Sous-vide $what", "$temp °C · $minutes Min.", picture) { _ ->
     recipe(
@@ -74,10 +108,32 @@ private fun sousVide(what: String, picture: String, temp: Int, minutes: Int) = P
 }
 
 val PROGRAMS = listOf(
-    Program("Vorspülen", "Topf nach dem Kochen säubern", "rinse") { _ ->
+    Program("Vorspülen", "nach jedem Kochen · 90 Sek.", "rinse") { _ ->
         recipe(
             "rinse", "Vorspülen", null, listOf(g("Wasser", 500)),
-            listOf(run("Wasser und einen Spritzer Spülmittel einfüllen, 2 Min./60°C/Stufe 5 spülen.", 120, 60, 5), hand("Spülwasser ausgießen und den Topf klar ausspülen.")),
+            listOf(clean("Wasser und einen Spritzer Spülmittel einfüllen, 1 Min. 30 Sek./60°C/Stufe 6 spülen", 90, 60, 6), hand("Spülwasser ausgießen und den Topf klar ausspülen.")),
+        )
+    },
+    // Only lukewarm: hot water cooks starch and gluten onto the blades.
+    Program("Teigreste lösen", "nach dem Kneten · 13 Min. bei 37 °C", "rinse") { _ ->
+        recipe(
+            "dough-rinse", "Teigreste lösen", null, listOf(g("Wasser", 800)),
+            listOf(
+                clean("Wasser und einen Spritzer Spülmittel einfüllen, 10 Min./37°C/Stufe 4 einweichen", 600, 37, 4),
+                clean("3 Min./37°C/Stufe 6 spülen", 180, 37, 6),
+                hand("Spülwasser ausgießen, Reste unter den Messern mit der Bürste lösen und klar ausspülen."),
+            ),
+        )
+    },
+    // The water is still near boiling in the second run, so the blades stay at the hot limit.
+    Program("Tiefenreinigung", "Fett und Angebranntes · 8 Min., kochend heiß", "rinse") { _ ->
+        recipe(
+            "deep-clean", "Tiefenreinigung", null, listOf(g("Wasser", 800)),
+            listOf(
+                run("Wasser und einen Spritzer Spülmittel einfüllen, 5 Min./105°C auskochen.", 300, 105, null),
+                clean("3 Min./37°C/Stufe 3 spülen", 180, 37, 3),
+                hand("Vorsicht, heiß: abkühlen lassen, ausgießen und klar ausspülen."),
+            ),
         )
     },
     Program("Nudeln", "Wasser und Salz passend zur Menge", "pasta") { _ ->
@@ -117,9 +173,11 @@ val PROGRAMS = listOf(
             listOf(run("Wasser und Salz zugeben, 12 Min./100°C/Linkslauf/Stufe 2 köcheln.", 720, 100, 2, true), hand("Nach Belieben Butter und Parmesan unterrühren.")),
         )
     },
-    dough("Pizzateig", "pizza", 0.62, 0.025, 0.01, 0.02),
-    dough("Brotteig", "bread", 0.68, 0.02, 0.02, 0.0),
-    dough("Brötchenteig", "rolls", 0.58, 0.02, 0.03, 0.03),
+    dough("Weizenbrot", "locker, mit Quellzeit", "bread", Dough.WHEAT, 0.68, 0.02, 0.015, rest = 20, bake = "Formen, 45 Min. abgedeckt gehen lassen, dann bei 240 °C mit Dampf backen, nach 10 Min. auf 210 °C (500 g Mehl: etwa 45 Min.)."),
+    dough("Dinkelbrot", "kurz und sanft geknetet", "bread", Dough.SPELT, 0.62, 0.02, 0.015, flour = "Dinkelmehl", rest = 20, bake = "Formen, 40 Min. abgedeckt gehen lassen, dann bei 230 °C mit Dampf backen, nach 10 Min. auf 200 °C (500 g Mehl: etwa 40 Min.)."),
+    dough("Roggenmischbrot", "nur gemischt, mit Sauerteig", "bread", Dough.RYE, 0.72, 0.02, 0.015, flour = "Mehl (60 % Roggen, 40 % Weizen)", sour = 0.04, bake = "Der Teig bleibt klebrig: mit nassen Händen in eine Form geben, 50 Min. gehen lassen, bei 240 °C backen, nach 10 Min. auf 200 °C (500 g Mehl: etwa 50 Min.)."),
+    dough("Pizzateig", "fest, langsamer geknetet", "pizza", Dough.FIRM, 0.62, 0.025, 0.01, 0.02),
+    dough("Brötchenteig", "fest, langsamer geknetet", "rolls", Dough.FIRM, 0.58, 0.02, 0.03, 0.03),
     Program("Teig gehen lassen", "45 Min. bei 35 °C", "rise") { _ ->
         recipe("rise", "Teig gehen lassen", null, emptyList(), listOf(run("Teig in den Topf geben, im geschlossenen Topf 45 Min./35°C gehen lassen.", 2700, 35, null)))
     },
@@ -153,10 +211,10 @@ val PROGRAMS = listOf(
 /** How the sheet sorts them: what one looks for first. */
 val GROUPS: List<Pair<String, List<Program>>> = listOf(
     "Beilagen" to listOf("Nudeln", "Reis", "Quinoa", "Polenta"),
-    "Teige" to listOf("Pizzateig", "Brotteig", "Brötchenteig", "Teig gehen lassen"),
+    "Teige" to listOf("Weizenbrot", "Dinkelbrot", "Roggenmischbrot", "Pizzateig", "Brötchenteig", "Teig gehen lassen"),
     "Süßes" to listOf("Milchreis", "Joghurt", "Schokolade temperieren"),
     "Sous-vide" to listOf("Sous-vide Lachs", "Sous-vide Hähnchenbrust", "Sous-vide Rinderfilet", "Sous-vide Eier"),
-    "Pflege" to listOf("Vorspülen"),
+    "Pflege" to listOf("Vorspülen", "Teigreste lösen", "Tiefenreinigung"),
 ).map { (group, names) -> group to names.map { n -> PROGRAMS.first { it.name == n } } }
 
 /** The smart programmes: pick one; the ones that weigh first show the scale before the recipe. */
@@ -169,11 +227,12 @@ fun ColumnScope.SmartSheet(panel: Panel, grab: Modifier) {
             Picture(weighing.picture, Modifier.padding(bottom = 16.dp), size = 120.dp)
             Label("${weighing.weigh} in den Topf geben", 28, weight = FontWeight.SemiBold, align = TextAlign.Center, lines = 2)
             Label("${number(panel.weight)} g", 96, weight = FontWeight.SemiBold)
-            Label("Bimbi schreibt das Rezept für genau diese Menge.", 20, color = C.dim, align = TextAlign.Center, lines = 2)
+            val over = panel.weight > weighing.max
+            Label(if (over) "Höchstens ${number(weighing.max)} g, sonst wird es dem Motor zu schwer." else "Bimbi schreibt das Rezept für genau diese Menge.", 20, color = if (over) C.danger else C.dim, align = TextAlign.Center, lines = 2)
         }
         Row(Modifier.fillMaxWidth().height(96.dp).padding(bottom = 28.dp), Arrangement.spacedBy(12.dp)) {
             Action("smart-back", "Zurück", C.raised, C.text, Modifier.weight(1f).fillMaxHeight()) { panel.smartChoose(null) }
-            Action("smart-go", "Weiter mit ${number(panel.weight)} g", C.ok, C.ink, Modifier.weight(1.8f).fillMaxHeight(), enabled = panel.weight >= 20, onClick = panel::smartGo)
+            Action("smart-go", "Weiter mit ${number(panel.weight)} g", C.ok, C.ink, Modifier.weight(1.8f).fillMaxHeight(), enabled = panel.weight in 20..weighing.max, onClick = panel::smartGo)
         }
         return
     }
